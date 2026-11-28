@@ -1,8 +1,8 @@
-import { useEffect, useRef, type ComponentProps } from 'react';
+import { useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { TakeoffModal } from '@takeoff-tokyo/ui';
 export function AccessibleModal(props: ComponentProps<typeof TakeoffModal>) {
   const wrapper = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!props.isOpen) return;
     const previous = document.activeElement as HTMLElement | null;
     const dialog = wrapper.current?.querySelector<HTMLElement>('[role="dialog"]');
@@ -28,7 +28,7 @@ export function AccessibleModal(props: ComponentProps<typeof TakeoffModal>) {
       branch = branch.parentElement;
       if (branch === document.body) break;
     }
-    const timer = setTimeout(() => nodes()[0]?.focus(), 0);
+    nodes()[0]?.focus();
     function trap(e: KeyboardEvent) {
       if (e.key !== 'Tab') return;
       const all = nodes();
@@ -44,7 +44,6 @@ export function AccessibleModal(props: ComponentProps<typeof TakeoffModal>) {
     }
     document.addEventListener('keydown', trap);
     return () => {
-      clearTimeout(timer);
       document.removeEventListener('keydown', trap);
       for (const item of inactive) item.node.inert = item.was;
       previous?.focus();

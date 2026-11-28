@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { readFileSync, readdirSync } from 'node:fs';
+import { canonicalMigrations } from './canonical-migrations.js';
+import { sponsorSQL } from '../scripts/sponsor-migrations.mjs';
+import { onRequest } from '../functions/api/[[path]].js';
 
 const database = process.env.TEST_DATABASE_URL;
 const exec = promisify(execFile);
@@ -24,25 +26,23 @@ const buyer = '00000000-0000-4000-8000-000000000001',
   recipient = '00000000-0000-4000-8000-000000000002',
   admin = '00000000-0000-4000-8000-000000000003';
 function command(action, user, data = {}) {
-  return `select public.ticket_command('${action}','${user}',${literal(data)})`;
+  return `select public.ticket_command('${action}',${user ? `'${user}'` : 'null'},${literal(data)})`;
 }
 function call(action, user, data) {
   return JSON.parse(sql(command(action, user, data)));
 }
 
 test(
-  'PostgreSQL: fulfillment, transfer, check-in, refunds, RLS and outbox transactions',
+  'PostgreSQL: fulfillment, transfer, check-in, RLS and outbox transactions',
   { skip: !database },
-  async () => {
+  async (t) => {
     // Use only a disposable, EMPTY database: this bootstrap mimics Supabase auth.
     sql(`create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
  do $$ begin if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if;
  if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
  if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role; end if; end $$;`);
-    for (const migration of readdirSync(new URL('../supabase/migrations/', import.meta.url))
-      .filter((f) => f.endsWith('.sql'))
-      .sort())
-      sql(readFileSync(new URL('../supabase/migrations/' + migration, import.meta.url), 'utf8'));
+    for (const migration of canonicalMigrations()) sql(migration);
+    sql(sponsorSQL());
     sql(`insert into auth.users values ('${buyer}','buyer@example.com',now()),('${recipient}','recipient@example.com',now()),('${admin}','admin@example.com',now());
  update events set sales_enabled=true,starts_at=now()+interval '1 day',ends_at=now()+interval '3 days';
  insert into event_staff select id,'${admin}','admin' from events;
@@ -53,30 +53,57 @@ test(
     assert.throws(() => sql(`set role authenticated; select * from tickets`));
     assert.throws(() => sql(`set role authenticated; select ticket_command('catalog',null)`));
     assert.throws(() =>
-      call('order:create', buyer, {
+      call('order:create', null, {
         name: 'Buyer',
+        email: 'buyer@example.com',
         requestKey: crypto.randomUUID(),
         qty: { crew: 1 },
       }),
     );
     const input = {
       name: 'Buyer',
+      email: 'buyer@example.com',
       requestKey: crypto.randomUUID(),
       qty: { startup: 2, investor: 1 },
     };
     const [one, two] = await Promise.all([
-      parallelSql(command('order:create', buyer, input)),
-      parallelSql(command('order:create', buyer, input)),
+      parallelSql(command('order:create', null, input)),
+      parallelSql(command('order:create', null, input)),
     ]);
     const order = JSON.parse(one);
     assert.equal(order.id, JSON.parse(two).id);
     assert.equal(order.total_amount, 12000);
-    assert.throws(() => call('order:create', buyer, { ...input, qty: { startup: 1 } }));
-    call('order:link', buyer, {
-      id: order.id,
-      sessionId: 'cs_test',
-      url: 'https://checkout.stripe.com/test',
+    assert.equal(order.guest_checkout, true);
+    assert.equal(order.buyer_id, null);
+    assert.throws(() => call('order:create', null, { ...input, qty: { startup: 1 } }));
+    // Exercise the Worker with the actual SQL functions behind the PostgREST boundary.
+    const env = {
+      APP_ENV: 'local',
+      SITE_URL: 'http://localhost',
+      SUPABASE_URL: 'http://127.0.0.1',
+      SUPABASE_SERVICE_ROLE_KEY: 'test',
+      STRIPE_SECRET_KEY: 'sk_test_example',
+    };
+    const checkoutUrl = 'https://checkout.example.test/session';
+    const transport = t.mock.method(globalThis, 'fetch', async (url, options) => {
+      if (String(url) === env.SUPABASE_URL + '/rest/v1/rpc/ticket_command') {
+        const { p_action, p_user, p_data } = JSON.parse(options.body);
+        assert.equal(p_user, null);
+        return Response.json(call(p_action, p_user, p_data));
+      }
+      assert.equal(String(url), 'https://api.stripe.com/v1/checkout/sessions');
+      assert.equal(new URLSearchParams(options.body).get('client_reference_id'), order.id);
+      return Response.json({ id: 'cs_test', url: checkoutUrl });
     });
+    const request = new Request(env.SITE_URL + '/api/create-checkout', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    const response = await onRequest({ request, env });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { orderId: order.id, url: checkoutUrl });
+    assert.equal(call('order:create', null, input).stripe_session_id, 'cs_test');
+    transport.mock.restore();
     const paid = {
       type: 'checkout.session.completed',
       orderId: order.id,
@@ -86,6 +113,14 @@ test(
       currency: 'jpy',
       paymentIntent: 'pi_test',
     };
+    const unsupported = { ...paid, eventId: 'evt_unsupported', type: 'invoice.updated' };
+    assert.throws(
+      () => sql(`select process_stripe_event(${literal(unsupported)})`),
+      /Unsupported checkout event/,
+    );
+    assert.equal(sql(`select status from orders where id='${order.id}'`), 'pending');
+    assert.equal(sql("select count(*) from stripe_events where id='evt_unsupported'"), '0');
+    assert.equal(sql('select count(*) from tickets'), '0');
     await Promise.all(
       ['evt_1', 'evt_2'].map((eventId) =>
         parallelSql(`select process_stripe_event(${literal({ ...paid, eventId })})`),
@@ -94,6 +129,8 @@ test(
     assert.equal(sql('select count(*) from tickets'), '3');
     assert.equal(sql("select count(*) from email_outbox where template='purchase'"), '1');
     const tickets = call('tickets:list', buyer);
+    assert.equal(tickets.length, 3);
+    assert.equal(call('order:get', buyer, { id: order.id }).id, order.id);
     const ticket = tickets.find((t) => t.type === 'startup');
     const scanTicket = tickets.find((t) => t.type === 'investor');
     assert.throws(() => call('qr', buyer, { id: ticket.id }));
@@ -194,15 +231,24 @@ test(
       parallelSql(command('transfer:accept', recipient, { tokenHash: 'race-hash' })),
     ]);
     assert.equal(raced.filter((x) => x.status === 'fulfilled').length, 1);
+    // Exercise a historical status independently of the current fresh-install constraint.
+    const laterPayment = { ...paid, eventId: 'evt_archived_replay' };
+    sql(`begin;
+      alter table orders drop constraint orders_status_check;
+      update orders set status='archived' where id='${order.id}';
+      select process_stripe_event(${literal(laterPayment)});
+      do $$begin
+        if (select status from orders where id='${order.id}') <> 'archived'
+          then raise exception 'Historical order was overwritten'; end if;
+      end$$;
+      rollback;`);
+    // Subsequent checkout events cannot reopen a paid order or remove admission.
     sql(
-      `select process_stripe_event(${literal({ eventId: 'evt_partial', type: 'charge.refunded', paymentIntent: 'pi_test', refunded: 1000 })})`,
+      `select process_stripe_event(${literal({ ...paid, eventId: 'evt_late_expiry', type: 'checkout.session.expired' })})`,
     );
-    assert.equal(sql(`select status from orders where id='${order.id}'`), 'needs_review');
-    assert.equal(sql("select count(*) from tickets where status='suspended'"), '3');
-    sql(
-      `select process_stripe_event(${literal({ eventId: 'evt_refund', type: 'charge.refunded', paymentIntent: 'pi_test', refunded: 12000 })})`,
-    );
-    assert.equal(sql("select count(*) from tickets where status='revoked'"), '3');
+    assert.equal(sql(`select status from orders where id='${order.id}'`), 'paid');
+    assert.equal(sql("select count(*) from tickets where status='active'"), '3');
+    call('ticket:revoke', admin, { id: scanTicket.id });
     assert.throws(() => call('checkin', admin, { tokenHash: hash }));
     assert.throws(() =>
       call('crew:create', buyer, { name: 'Crew', email: 'recipient@example.com' }),
@@ -313,15 +359,7 @@ test(
       `select process_stripe_event(${literal({ ...discountPaid, eventId: 'evt_discount_again' })})`,
     );
     assert.equal(call('discount:uses', admin, { id: discount.id }).length, 1);
-    sql(
-      `select process_stripe_event(${literal({ eventId: 'evt_discount_refund', type: 'charge.refunded', paymentIntent: 'pi_discount', refunded: 10800 })})`,
-    );
-    assert.throws(() => call('discount:delete', admin, { id: discount.id }));
-    assert.equal(call('discount:uses', admin, { id: discount.id })[0].status, 'refunded');
-    assert.throws(
-      () => call('discount:quote', buyer, { ...retry, discountCode: 'STARTUP30' }),
-      /reached its use limit/,
-    );
+    assert.equal(call('discount:uses', admin, { id: discount.id })[0].status, 'paid');
     const unused = call('discount:create', admin, {
       code: 'UNUSED',
       maxUses: 1,
@@ -379,6 +417,30 @@ test(
     );
     assert.equal(call('discount:uses', admin, { id: free.id }).length, 1);
     assert.throws(() => call('discount:delete', admin, { id: free.id }));
+    const typeId = sql("select id from ticket_types where code='startup'");
+    const edit = { id: typeId, label: 'Demo Admission', publicPurchase: true };
+    const save = (user, data) =>
+      JSON.parse(sql(`select save_ticket_catalog_edit('${user}',${literal(data)})`));
+    assert.throws(() => save(buyer, edit));
+    const prepared = save(admin, edit);
+    assert.equal(prepared.amount, 3000);
+    assert.throws(() =>
+      save(admin, { ...edit, previousPrice: crypto.randomUUID(), stripePriceId: 'price_new' }),
+    );
+    assert.equal(
+      save(admin, { ...edit, previousPrice: prepared.replacesPrice, stripePriceId: 'price_new' })
+        .label,
+      edit.label,
+    );
+    const renamedOrder = call('order:create', null, {
+      name: 'Demo Buyer',
+      email: 'renamed@example.test',
+      qty: { startup: 1 },
+      requestKey: crypto.randomUUID(),
+    });
+    assert.equal(renamedOrder.items[0].label, edit.label);
+    assert.equal(renamedOrder.items[0].stripe_price_id, 'price_new');
+    assert.equal(freeOrder.items[0].stripe_price_id, 'price_startup');
     const jobs = JSON.parse(
       sql("select coalesce(jsonb_agg(to_jsonb(x)),'[]') from claim_emails() x"),
     );

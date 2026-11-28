@@ -38,7 +38,11 @@ export const App: React.FC = () => {
             >
               REGISTER ↗
             </a>
-            <Link className="takeoff-button takeoff-button--ghost" to="/account/tickets">
+            <Link
+              className="takeoff-button takeoff-button--ghost"
+              reloadDocument
+              to="/account/tickets"
+            >
               My tickets
             </Link>
           </div>

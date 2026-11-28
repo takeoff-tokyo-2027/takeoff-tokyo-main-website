@@ -3,6 +3,36 @@ import assert from 'node:assert/strict';
 import worker from '../workers/site.js';
 import { branchEnvironment, cloudflareBranch } from '../scripts/cloudflare-build.mjs';
 
+test('production login pages redirect to the accepted HTTPS origin before rendering', async () => {
+  const env = {
+    APP_ENV: 'production',
+    SITE_URL: 'https://takeoff-tokyo.com',
+    ASSETS: { fetch: () => new Response('login page') },
+  };
+  for (const origin of [
+    'http://takeoff-tokyo.com',
+    'http://www.takeoff-tokyo.com',
+    'https://www.takeoff-tokyo.com',
+  ]) {
+    const path = '/admin?next=%2Fadmin%2Ftickets';
+    const response = await worker.fetch(new Request(origin + path), env);
+    assert.equal(response.status, 308);
+    const destination = response.headers.get('Location');
+    assert.equal(destination, env.SITE_URL + path);
+    assert.equal(await (await worker.fetch(new Request(destination), env)).text(), 'login page');
+    const login = await worker.fetch(
+      new Request(`${env.SITE_URL}/api/auth/request-code`, {
+        method: 'POST',
+        headers: { Origin: new URL(destination).origin },
+        body: '{}',
+      }),
+      env,
+    );
+    assert.equal(login.status, 400);
+    assert.deepEqual(await login.json(), { error: 'Valid recipient email required' });
+  }
+});
+
 test('Worker serves frontend paths through its asset binding', async () => {
   for (const path of [
     '/',

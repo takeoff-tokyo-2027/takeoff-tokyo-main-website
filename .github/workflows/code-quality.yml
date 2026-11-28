@@ -9,8 +9,16 @@ permissions:
 
 jobs:
   check:
-    name: Build, styles, and browser checks
+    name: Backend, database, Worker, and browser checks
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -22,6 +30,18 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun run format:check
+      - name: Run backend tests against disposable databases
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: test
+          TEST_DATABASE_URL: ticket_test
+          TEST_SPONSOR_DATABASE_URL: sponsor_test
+        run: |
+          createdb ticket_test
+          createdb sponsor_test
+          npm test
       - run: bun run build
+      - run: npm run test:worker
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:browser

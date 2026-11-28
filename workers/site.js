@@ -4,8 +4,7 @@ import { drainOutbox } from './email-outbox.js';
 function queuesEmail(method, path) {
   return (
     method === 'POST' &&
-    (path === '/api/stripe-webhook' ||
-      path === '/api/admin/crew-tickets' ||
+    (path === '/api/admin/crew-tickets' ||
       /^\/api\/tickets\/[^/]+\/transfers$/.test(path) ||
       /^\/api\/transfers\/[^/]+\/accept$/.test(path))
   );
@@ -13,14 +12,32 @@ function queuesEmail(method, path) {
 
 export default {
   async fetch(request, env, ctx) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     if (pathname === '/api' || pathname.startsWith('/api/')) {
-      const response = await onRequest({ request, env });
+      const deliverEmail = () => ctx.waitUntil(drainOutbox(env));
+      const response = await onRequest({
+        request,
+        env,
+        waitUntil: (task) => ctx.waitUntil(task),
+        onPaymentConfirmed: deliverEmail,
+      });
       if (response.ok && queuesEmail(request.method, pathname.replace(/\/$/, ''))) {
         // Fulfillment has committed. Email delivery must not delay Stripe's acknowledgement.
-        ctx.waitUntil(drainOutbox(env));
+        deliverEmail();
       }
       return response;
+    }
+    if (
+      env.APP_ENV === 'production' &&
+      ['GET', 'HEAD'].includes(request.method) &&
+      [
+        'http://takeoff-tokyo.com',
+        'http://www.takeoff-tokyo.com',
+        'https://www.takeoff-tokyo.com',
+      ].includes(url.origin)
+    ) {
+      return Response.redirect(`https://takeoff-tokyo.com${pathname}${url.search}`, 308);
     }
     return env.ASSETS.fetch(request);
   },

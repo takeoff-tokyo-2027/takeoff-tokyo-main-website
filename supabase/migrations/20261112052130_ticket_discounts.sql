@@ -35,7 +35,7 @@ set search_path=public as $$ begin
 end $$;
 create trigger order_subtotal before insert on public.orders for each row execute function ticketing_private.order_subtotal();
 
--- Block physical deletion AND soft deletion once payment has succeeded (including refunded orders).
+-- Block physical deletion AND soft deletion once payment has succeeded.
 create function ticketing_private.protect_used_discount() returns trigger language plpgsql security definer
 set search_path=public as $$ begin
  if tg_op='DELETE' or new.deleted_at is not null then
@@ -138,35 +138,25 @@ end $$;
 
 create or replace function ticketing_private.process_stripe_event(p_data jsonb) returns jsonb
 language plpgsql security definer set search_path=public,extensions as $$
-declare ord orders; i record; tk tickets; refund_total bigint; state text;
+declare ord orders; i record;
 begin
+ if coalesce(p_data->>'type','') not in (
+  'checkout.session.completed','checkout.session.async_payment_succeeded',
+  'checkout.session.async_payment_failed','checkout.session.expired'
+ ) then raise exception 'Unsupported checkout event'; end if;
  -- Roll back this marker too if any fulfillment operation fails.
  insert into stripe_events(id,type) values(p_data->>'eventId',p_data->>'type') on conflict do nothing;
  if not found then return jsonb_build_object('duplicate',true); end if;
- if p_data->>'type'='charge.refunded' then
-  select * into ord from orders where stripe_payment_intent_id=p_data->>'paymentIntent' for update;
-  if not found then raise exception 'Order not yet fulfilled; retry refund'; end if;
-  refund_total:=(p_data->>'refunded')::bigint;
-  if refund_total>=ord.total_amount then state:='refunded'; else state:='needs_review'; end if;
-  if ord.status='refunded' then return jsonb_build_object('processed',true); end if;
-  update orders set status=state where id=ord.id;
-  for tk in select t.* from tickets t join order_items oi on oi.id=t.order_item_id where oi.order_id=ord.id order by t.id for update of t loop
-   update tickets set status=case when state='refunded' then 'revoked' else 'suspended' end where id=tk.id and status<>'revoked';
-   update ticket_credentials set revoked_at=now() where ticket_id=tk.id and revoked_at is null;
-   update ticket_transfers set status='canceled' where ticket_id=tk.id and status='pending';
-  end loop;
-  return jsonb_build_object('processed',true);
- end if;
  select * into ord from orders where id=(p_data->>'orderId')::uuid for update;
  if not found then raise exception 'Order not found'; end if;
  if ord.stripe_session_id is not null and ord.stripe_session_id<>p_data->>'sessionId' then raise exception 'Session mismatch'; end if;
  if p_data->>'type' in ('checkout.session.expired','checkout.session.async_payment_failed') then
-  update orders set status=case when p_data->>'type'='checkout.session.expired' then 'expired' else 'failed' end where id=ord.id and status='pending';
+  update orders set status=case when p_data->>'type'='checkout.session.expired' then 'expired' else 'failed' end where id=ord.id and status='pending' and paid_at is null;
   return jsonb_build_object('processed',true);
  end if;
- if p_data->>'paymentStatus' not in ('paid','no_payment_required') then return jsonb_build_object('waiting',true); end if;
- if (p_data->>'amount')::bigint<>ord.total_amount or upper(p_data->>'currency')<>ord.currency then raise exception 'Payment total mismatch'; end if;
- if ord.status in ('paid','refunded','needs_review') then return jsonb_build_object('duplicate',true); end if;
+ if coalesce(p_data->>'paymentStatus','') not in ('paid','no_payment_required') then return jsonb_build_object('waiting',true); end if;
+ if (p_data->>'amount')::bigint is distinct from ord.total_amount or upper(p_data->>'currency') is distinct from ord.currency then raise exception 'Payment total mismatch'; end if;
+ if ord.paid_at is not null or ord.status not in ('pending','failed','expired') then return jsonb_build_object('duplicate',true); end if;
  if ord.discount_id is not null then perform 1 from discount_codes where id=ord.discount_id for update; end if;
  update orders set status='paid',paid_at=now(),stripe_session_id=p_data->>'sessionId',stripe_payment_intent_id=p_data->>'paymentIntent' where id=ord.id;
  for i in select * from order_items where order_id=ord.id loop

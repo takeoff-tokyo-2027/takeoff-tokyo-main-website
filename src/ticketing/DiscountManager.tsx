@@ -4,6 +4,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { AccessibleModal } from './AccessibleModal';
 import type { AdminTicketType } from './TicketCatalogManager';
 import { api, money } from './client';
+import { paymentStatusLabel } from './display';
 import { NumberInput } from '../components/NumberInput';
 interface Discount {
   id: string;
@@ -45,12 +46,6 @@ export function DiscountManager() {
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [uses, setUses] = useState<{
-    id: string;
-    code: string;
-    rows: Use[];
-    offset: number;
-  } | null>(null);
   async function load() {
     const result = await api<{ discounts: Discount[] }>('/admin/discounts');
     setDiscounts(result.discounts);
@@ -83,14 +78,7 @@ export function DiscountManager() {
     setTickets(d?.tickets || []);
     setActive(d?.active ?? true);
   }
-  async function showUses(d: { id: string; code: string }, offset = 0) {
-    const result = await api<{ uses: Use[] }>(`/admin/discounts/${d.id}/uses?offset=${offset}`);
-    setUses({ ...d, rows: result.uses, offset });
-  }
-  useEffect(() => {
-    const selected = discounts.find((d) => d.id === selectedId);
-    if (selected) void showUses(selected).catch((e) => setError(e.message));
-  }, [selectedId, discounts]);
+  const selected = discounts.find((discount) => discount.id === selectedId);
   return (
     <section className="ticket-form">
       <div className="page-heading">
@@ -268,60 +256,7 @@ export function DiscountManager() {
             {d.usage_count > 0 && <small>Used · Deletion locked</small>}
           </article>
         ))}
-      {selectedId && uses && (
-        <section>
-          <h4>Successful uses of {uses.code}</h4>
-          {!uses.rows.length && <p>No successful payments on this page.</p>}
-          <div className="discount-usage">
-            <table>
-              <thead>
-                <tr>
-                  <th>Email</th>
-                  <th>Paid</th>
-                  <th>Saved</th>
-                  <th>Order</th>
-                </tr>
-              </thead>
-              <tbody>
-                {uses.rows.map((u) => (
-                  <tr key={u.order_id}>
-                    <td>
-                      {u.email}
-                      <small>{u.buyer_name}</small>
-                    </td>
-                    <td>
-                      {new Date(u.paid_at).toLocaleString()}
-                      <small>{u.status}</small>
-                    </td>
-                    <td>
-                      {money(u.discount_amount, u.currency)} ({u.discount_percentage}%)
-                    </td>
-                    <td>{u.order_id}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="ticket-actions">
-            <TakeoffButton
-              size="sm"
-              variant="ghost"
-              disabled={busy || !uses.offset}
-              onClick={() => void run(() => showUses(uses, Math.max(0, uses.offset - 100)))}
-            >
-              Previous
-            </TakeoffButton>
-            <TakeoffButton
-              size="sm"
-              variant="ghost"
-              disabled={busy || uses.rows.length < 100}
-              onClick={() => void run(() => showUses(uses, uses.offset + 100))}
-            >
-              Next
-            </TakeoffButton>
-          </div>
-        </section>
-      )}
+      {selected && <DiscountUsage key={selected.id} discount={selected} />}
       <AccessibleModal
         isOpen={Boolean(deleting)}
         onClose={() => setDeleting(null)}
@@ -343,6 +278,83 @@ export function DiscountManager() {
           Delete discount
         </TakeoffButton>
       </AccessibleModal>
+    </section>
+  );
+}
+
+function DiscountUsage({ discount }: { discount: Discount }) {
+  const [offset, setOffset] = useState(0);
+  const [rows, setRows] = useState<Use[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let canceled = false;
+    setRows(null);
+    setError('');
+    void api<{ uses: Use[] }>(`/admin/discounts/${discount.id}/uses?offset=${offset}`)
+      .then((response) => {
+        if (!canceled) setRows(response.uses);
+      })
+      .catch((failure) => {
+        if (!canceled) setError(failure.message);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [discount.id, offset]);
+  if (error) return <p role="alert">{error}</p>;
+  if (!rows) return <p role="status">Loading discount usage…</p>;
+  return (
+    <section>
+      <h4>Successful uses of {discount.code}</h4>
+      {!rows.length && <p>No successful payments on this page.</p>}
+      <div className="discount-usage">
+        <table>
+          <thead>
+            <tr>
+              <th>Email</th>
+              <th>Paid</th>
+              <th>Saved</th>
+              <th>Order</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((u) => (
+              <tr key={u.order_id}>
+                <td>
+                  {u.email}
+                  <small>{u.buyer_name}</small>
+                </td>
+                <td>
+                  {new Date(u.paid_at).toLocaleString()}
+                  <small>{paymentStatusLabel(u.status)}</small>
+                </td>
+                <td>
+                  {money(u.discount_amount, u.currency)} ({u.discount_percentage}%)
+                </td>
+                <td>{u.order_id}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="ticket-actions">
+        <TakeoffButton
+          size="sm"
+          variant="ghost"
+          disabled={!offset}
+          onClick={() => setOffset(Math.max(0, offset - 100))}
+        >
+          Previous
+        </TakeoffButton>
+        <TakeoffButton
+          size="sm"
+          variant="ghost"
+          disabled={rows.length < 100}
+          onClick={() => setOffset(offset + 100)}
+        >
+          Next
+        </TakeoffButton>
+      </div>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-const id = '00000000-0000-4000-8000-000000000011';
+import { id, setup } from './panel-fixtures';
 
 test('sponsor invoices support creation, currency conversion, logs and paid protection', async ({
   page,
@@ -20,6 +20,7 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
       return route.fulfill({ json: invoices[0] });
     }
     if (route.request().method() === 'DELETE') {
+      expect(route.request().postDataJSON()).toEqual({ version: 2 });
       invoices = [];
       return route.fulfill({ json: {} });
     }
@@ -85,6 +86,7 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await sponsorName.fill('Demo Sponsor Revised');
+  await expect(slug).toHaveAttribute('readonly', '');
   await expect(slug).toHaveValue('demo-sponsor-custom');
   await expect(firstPerk).toHaveValue('Exhibition booth');
   await expect(secondPerk).toHaveValue('Logo placement');
@@ -119,7 +121,7 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
   invoices[0].status = 'paid';
   invoices[0].checkout_locked = false;
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await expect(page.getByText('paid', { exact: true })).toBeVisible();
+  await expect(page.getByText('Paid', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('sponsor-admin.png'), fullPage: true });
@@ -195,118 +197,81 @@ test('public sponsor links require no sign-in and confirm only server-verified p
   await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toHaveCount(0);
 });
 
+for (const outcome of ['paid', 'failed']) {
+  test(`sponsor return stops polling after the attempt is ${outcome}`, async ({ page }) => {
+    await setup(page, null, false);
+    await page.clock.install();
+    let reads = 0;
+    let processing = true;
+    await page.route('**/api/sponsors/demo-sponsor**', async (route) => {
+      if (route.request().method() === 'POST') return route.fulfill({ json: {} });
+      expect(new URL(route.request().url()).searchParams.get('attempt')).toBe(id);
+      reads++;
+      return route.fulfill({
+        json: {
+          name: 'Demo Sponsor',
+          slug: 'demo-sponsor',
+          amount: 500,
+          currency: 'USD',
+          perks: [],
+          status: processing ? 'processing' : outcome === 'paid' ? 'paid' : 'pending',
+          attempt_status: processing ? 'processing' : outcome,
+        },
+      });
+    });
+    await page.goto(`/thanks-demo-sponsor?payment=processing&attempt=${id}`);
+    await expect(page.getByRole('status')).toContainText('Payment is processing');
+    processing = false;
+    await page.clock.fastForward(5001);
+    await expect(page.getByRole('status')).toContainText(
+      outcome === 'paid' ? 'Paid' : 'Payment failed',
+    );
+    await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toHaveCount(
+      outcome === 'failed' ? 1 : 0,
+    );
+    const terminalReads = reads;
+    await page.clock.fastForward(20000);
+    expect(reads).toBe(terminalReads);
+  });
+}
+
+test('legacy sponsor returns distinguish an older Worker response from a missing attempt', async ({
+  page,
+}) => {
+  await setup(page, null, false);
+  await page.clock.install();
+  let hasAttemptField = false;
+  await page.route(
+    (url) => url.pathname === '/api/sponsors/demo-sponsor',
+    (route) => {
+      expect(new URL(route.request().url()).searchParams.get('payment')).toBe('processing');
+      return route.fulfill({
+        json: {
+          name: 'Demo Sponsor',
+          slug: 'demo-sponsor',
+          amount: 5000,
+          currency: 'JPY',
+          perks: [],
+          status: 'pending',
+          ...(hasAttemptField && { attempt_status: null }),
+        },
+      });
+    },
+  );
+  await page.goto('/thanks-demo-sponsor?payment=processing');
+  await expect(page.getByRole('status')).toContainText('Waiting for verified payment confirmation');
+  await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toHaveCount(0);
+  hasAttemptField = true;
+  await page.clock.fastForward(5001);
+  await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toBeVisible();
+});
+
 test('check-in staff cannot open sponsor invoices', async ({ page }) => {
   await setup(page, 'checkin');
   await page.goto('/admin/sponsors');
   await expect(page.getByRole('link', { name: 'Sponsor Invoice' })).toHaveCount(0);
   await expect(page.getByText('This account only has access to')).toBeVisible();
 });
-async function setup(
-  page: import('@playwright/test').Page,
-  role: string | null = 'admin',
-  signedIn = true,
-) {
-  if (signedIn)
-    await page.addInitScript(() => {
-      const user = {
-        id: '00000000-0000-4000-8000-000000000001',
-        email: 'buyer@example.com',
-        aud: 'authenticated',
-        role: 'authenticated',
-        email_confirmed_at: new Date().toISOString(),
-        app_metadata: { provider: 'email' },
-        user_metadata: {},
-        created_at: new Date().toISOString(),
-      };
-      const token =
-        btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })) +
-        '.' +
-        btoa(
-          JSON.stringify({
-            sub: user.id,
-            exp: Math.floor(Date.now() / 1000) + 3600,
-            aud: 'authenticated',
-            role: 'authenticated',
-          }),
-        ) +
-        '.test';
-      localStorage.setItem(
-        'sb-example-auth-token',
-        JSON.stringify({
-          access_token: token,
-          refresh_token: 'test',
-          expires_at: Math.floor(Date.now() / 1000) + 3600,
-          expires_in: 3600,
-          token_type: 'bearer',
-          user,
-        }),
-      );
-    });
-  await page.route('https://example.supabase.co/**', (r) => r.fulfill({ json: {} }));
-  await page.route('https://www.youtube.com/**', (r) => r.fulfill({ body: 'Event video' }));
-  await page.route('**/api/**', (r) => {
-    const p = new URL(r.request().url()).pathname;
-    const ticket = {
-      id,
-      type: 'startup',
-      label: 'Startup',
-      status: 'active',
-      attendee: { full_name: 'Test holder', email: 'buyer@example.com' },
-      used: true,
-      transferable: false,
-      transfer: null,
-    };
-    const data =
-      p === '/api/me'
-        ? {
-            email: 'buyer@example.com',
-            staffRole: role,
-            canAccessTickets: true,
-            canAccessOrders: true,
-            orders: [],
-          }
-        : p === '/api/me/tickets'
-          ? { tickets: [ticket] }
-          : p === '/api/ticket-types'
-            ? {
-                salesEnabled: true,
-                types: [{ code: 'startup', label: 'Startup', amount: 3000, currency: 'JPY' }],
-                currencies: [{ code: 'JPY', decimals: 0 }],
-                sectors: [],
-              }
-            : p === '/api/admin/tickets'
-              ? {
-                  tickets: [
-                    {
-                      ...ticket,
-                      code: 'startup',
-                      full_name: 'Test holder',
-                      email: 'buyer@example.com',
-                      payment_status: 'paid',
-                      created_at: new Date().toISOString(),
-                    },
-                  ],
-                  hasMore: false,
-                }
-              : p === `/api/admin/tickets/${id}`
-                ? {
-                    ...ticket,
-                    code: 'startup',
-                    full_name: 'Test holder',
-                    email: 'buyer@example.com',
-                    payment_status: 'paid',
-                    checkins: [],
-                  }
-                : p.endsWith('/qr')
-                  ? { credential: 'test-credential' }
-                  : p === '/api/admin/discounts'
-                    ? { discounts: [] }
-                    : p === '/api/admin/ticket-types'
-                      ? { ticketTypes: [], salesEnabled: false }
-                      : {};
-    return r.fulfill({ json: data });
-  });
-}
 test('account detail refresh preserves second-day QR access', async ({ page }) => {
   await setup(page);
   await page.goto(`/account/tickets/${id}`);
@@ -320,12 +285,24 @@ test('global admin search and dedicated details', async ({ page }) => {
   await page.goto('/admin/registrations');
   await expect(page.getByRole('cell', { name: 'Test holder', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: 'Search all registrations' }).fill('buyer@example.com');
+  const filtered = page.waitForRequest((r) => {
+    const url = new URL(r.url());
+    return (
+      url.pathname === '/api/admin/tickets' && url.searchParams.get('q') === 'buyer@example.com'
+    );
+  });
   await page.getByRole('button', { name: 'Apply filters' }).click();
-  await expect(page).toHaveURL(/q=buyer/);
+  await filtered;
+  expect(new URL(page.url()).searchParams.has('q')).toBe(false);
   await page.getByRole('link', { name: 'View', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Revoke ticket', exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Revoke ticket', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to list' }).click();
+  await expect(page.getByRole('textbox', { name: 'Search all registrations' })).toHaveValue(
+    'buyer@example.com',
+  );
+  expect(new URL(page.url()).searchParams.has('q')).toBe(false);
 });
 test('ordinary user cannot open admin data', async ({ page }) => {
   await setup(page, null);
@@ -463,7 +440,9 @@ test('tickets refresh when a delayed payment is confirmed after sign-in', async 
   expect(polls).toBe(2);
 });
 
-test('unrecognized ticket emails do not reach OTP entry or the dashboard', async ({ page }) => {
+test('an unrecognized email sees the same OTP entry without gaining account access', async ({
+  page,
+}) => {
   await setup(page, null, false);
   const authRequests: string[] = [];
   page.on('request', (request) => {
@@ -474,16 +453,13 @@ test('unrecognized ticket emails do not reach OTP entry or the dashboard', async
       email: 'unknown@example.com',
       purpose: 'tickets',
     });
-    return route.fulfill({
-      status: 403,
-      json: { error: 'No tickets are associated with this email.' },
-    });
+    return route.fulfill({ json: { sent: true } });
   });
   await page.goto('/account/tickets');
   await page.getByRole('textbox', { name: 'Email', exact: true }).fill('unknown@example.com');
   await page.getByRole('button', { name: 'Email me a code' }).click();
-  await expect(page.getByRole('alert')).toContainText('No tickets');
-  await expect(page.getByRole('textbox', { name: 'One-time code', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('status')).toContainText('If this email is eligible');
+  await expect(page.getByRole('textbox', { name: 'One-time code', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Account navigation' })).toHaveCount(0);
   expect(authRequests).toEqual([]);
 });
@@ -825,18 +801,20 @@ test('compact mobile checkout keeps discounts and payment usable', async ({ page
   await page.keyboard.press('Tab');
   await expect(dialog.getByLabel('Buyer’s email')).toBeFocused();
   await dialog.getByLabel('Buyer’s email').fill('guest@example.com');
-  expect(
-    await dialog
-      .getByLabel('Buyer’s email')
-      .evaluate(
-        (input) =>
-          input.getBoundingClientRect().bottom <=
-          input
-            .closest('.checkout-form')!
-            .querySelector('.checkout-footer')!
-            .getBoundingClientRect().top,
-      ),
-  ).toBe(true);
+  await expect
+    .poll(() =>
+      dialog
+        .getByLabel('Buyer’s email')
+        .evaluate(
+          (input) =>
+            input.getBoundingClientRect().bottom <=
+            input
+              .closest('.checkout-form')!
+              .querySelector('.checkout-footer')!
+              .getBoundingClientRect().top,
+        ),
+    )
+    .toBe(true);
   await dialog.locator('summary').filter({ hasText: 'Discount code' }).click();
   await dialog.getByLabel('Discount code', { exact: true }).fill('LAUNCH20');
   await dialog.getByRole('button', { name: 'Apply code', exact: true }).click();
@@ -1040,13 +1018,13 @@ for (const state of ['expired', 'canceled'])
     await setup(page, null, false);
     const token = crypto.randomUUID() + crypto.randomUUID();
     await page.route('**/api/auth/request-code', (route) =>
-      route.fulfill({ status: 403, json: { error: 'Invitation unavailable' } }),
+      route.fulfill({ json: { sent: true } }),
     );
     await page.goto(`/#transfer=${token}`);
     await expect(page).toHaveURL(/\/account\/transfer$/);
     await page.getByLabel('Email', { exact: true }).fill('invited@example.com');
     await page.getByRole('button', { name: 'Email me a code' }).click();
-    await expect(page.getByRole('alert')).toContainText('Invitation unavailable');
+    await expect(page.getByRole('status')).toContainText('If this email is eligible');
     await page.getByRole('button', { name: 'Dismiss invitation', exact: true }).click();
     await expect(page).toHaveURL('/');
     expect(await page.evaluate(() => localStorage.getItem('takeoff-ticket-transfer'))).toBeNull();
@@ -1421,7 +1399,7 @@ test('admin price controls respect bounds and submit the stepped value', async (
     amount = modal.getByRole('spinbutton', { name: 'Price (JPY)' });
   await expect(amount).toHaveValue('');
   await modal.getByRole('button', { name: 'Increase Price (JPY)' }).click();
-  await expect(amount).toHaveValue('1');
+  await expect(amount).toHaveValue('50');
   await expect(modal.getByRole('button', { name: 'Decrease Price (JPY)' })).toBeDisabled();
   await amount.fill('99999999');
   await expect(modal.getByRole('button', { name: 'Increase Price (JPY)' })).toBeDisabled();

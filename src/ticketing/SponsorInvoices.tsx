@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TakeoffBadge, TakeoffButton, TakeoffCard, TakeoffInput } from '@takeoff-tokyo/ui';
 import { AccessibleModal } from './AccessibleModal';
 import { api, money, toMinor, fromMinor } from './client';
+import { paymentStatusLabel } from './display';
 
 export interface Sponsor {
   name: string;
@@ -164,7 +165,7 @@ export function SponsorInvoices() {
               <div className="page-heading">
                 <h2>{invoice.name}</h2>
                 <TakeoffBadge variant={invoice.status === 'paid' ? 'success' : 'warning'}>
-                  {invoice.status.replaceAll('_', ' ')}
+                  {paymentStatusLabel(invoice.status)}
                 </TakeoffBadge>
               </div>
               <p>{money(invoice.amount, invoice.currency)}</p>
@@ -288,6 +289,7 @@ export function SponsorInvoices() {
               pattern="[a-z0-9][a-z0-9_\-]{0,79}"
               maxLength={80}
               placeholder="demo-sponsor"
+              readOnly={editing !== null}
               value={slug}
               onChange={(e) => setCustomSlug(e.target.value)}
             />
@@ -384,7 +386,9 @@ export function SponsorInvoices() {
           disabled={busy}
           onClick={() =>
             void run(async () => {
-              await api(`/admin/sponsors/${deleting!.id}`, 'DELETE');
+              await api(`/admin/sponsors/${deleting!.id}`, 'DELETE', {
+                version: deleting!.version,
+              });
               setDeleting(null);
               await load();
             })

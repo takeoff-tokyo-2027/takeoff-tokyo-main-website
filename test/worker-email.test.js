@@ -24,12 +24,12 @@ const session = {
   payment_intent: 'pi_example',
   metadata: { order_id: orderId, event_slug: 'takeoff-tokyo-2027', environment: 'production' },
 };
-function webhook() {
+function webhook(type = 'checkout.session.completed', object = session) {
   const payload = JSON.stringify({
     id: 'evt_example',
-    type: 'checkout.session.completed',
+    type,
     livemode: true,
-    data: { object: session },
+    data: { object },
   });
   const signature = new Stripe(env.STRIPE_SECRET_KEY).webhooks.generateTestHeaderString({
     payload,
@@ -111,6 +111,24 @@ test('verified payment commits before email delivery, and a slow email provider 
   releaseEmail();
   await Promise.all(ctx.tasks);
   assert.equal(acknowledgedEmail, true);
+});
+
+test('a signed unrelated event is acknowledged without provider, database or email activity', async (t) => {
+  const ctx = context();
+  const requests = [];
+  mockFetch(t, async (url) => {
+    requests.push(String(url));
+    throw new Error('Unexpected network request');
+  });
+  const response = await worker.fetch(
+    webhook('customer.updated', { id: 'cus_demo', metadata: session.metadata }),
+    { STRIPE_WEBHOOK_SECRET: env.STRIPE_WEBHOOK_SECRET },
+    ctx,
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { received: true });
+  assert.deepEqual(requests, []);
+  assert.deepEqual(ctx.tasks, []);
 });
 
 test('invalid webhooks and failed fulfillment never start email delivery', async (t) => {

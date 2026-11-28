@@ -1,4 +1,22 @@
-export function statusLabel(value: string) {
-  const labels: Record<string, string> = { not_applicable: 'Free', needs_review: 'Needs review' };
-  return labels[value] || value.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+const paymentLabels = new Map([
+  ['pending', 'Pending'],
+  ['processing', 'Processing'],
+  ['paid', 'Paid'],
+  ['failed', 'Failed'],
+  ['expired', 'Expired'],
+  ['not_applicable', 'Free'],
+]);
+
+export function paymentStatusLabel(status: unknown): string {
+  return (typeof status === 'string' && paymentLabels.get(status)) || 'Needs review';
+}
+
+export function ticketStatusLabel(status: string): string {
+  return ['active', 'revoked', 'suspended'].includes(status)
+    ? ticketTypeLabel(status)
+    : 'Unavailable';
+}
+
+export function ticketTypeLabel(code: string): string {
+  return code.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
 }
