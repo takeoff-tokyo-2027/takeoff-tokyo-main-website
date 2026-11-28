@@ -29,6 +29,12 @@ export function emailContent(row, site) {
       action: 'View ticket',
       path: '/account/tickets',
     },
+    sponsor: {
+      subject: 'Your Takeoff Tokyo sponsorship is confirmed',
+      message: `Thank you, ${row.payload.name || 'sponsor'}! Payment for ${row.payload.sponsorName} has been received: ${new Intl.NumberFormat('en', { style: 'currency', currency: row.payload.currency || 'JPY' }).format((row.payload.amount || 0) / (row.payload.currency === 'JPY' ? 1 : 100))}.`,
+      action: 'View sponsorship invoice',
+      path: `/thanks-${encodeURIComponent(row.payload.slug || '')}`,
+    },
   };
   const entry = links[row.template];
   if (!entry) throw new Error('Unknown email template');

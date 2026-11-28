@@ -6,6 +6,12 @@ import {
 } from '../lib/ticket-pricing.js';
 import { requestSignIn } from '../lib/sign-in.js';
 import { ensureBootstrapAdmin } from '../lib/admin-bootstrap.js';
+import {
+  sponsorInput,
+  sponsorSlug,
+  sponsorCheckout,
+  sponsorPayment,
+} from '../lib/sponsor-invoices.js';
 import { environment, stripeSecret, matchesPayment, allowedOrigin } from '../lib/environment.js';
 import Stripe from 'stripe';
 import {
@@ -71,6 +77,22 @@ async function route(request, env) {
     return json(await rpc(env, 'ticket_command', { p_action: 'catalog', p_user: null }));
   if (method === 'POST' && path === '/api/auth/request-code')
     return json(await requestSignIn(env, await body(request)));
+  const sponsorMatch = path.match(/^\/api\/sponsors\/([^/]+)(?:\/(checkout|views))?$/);
+  if (sponsorMatch) {
+    const slug = sponsorSlug(sponsorMatch[1]);
+    if (method === 'GET' && !sponsorMatch[2])
+      return json(await rpc(env, 'sponsor_command', { p_action: 'public', p_data: { slug } }));
+    if (method === 'POST' && sponsorMatch[2] === 'views')
+      return json(
+        await rpc(env, 'sponsor_command', {
+          p_action: 'view',
+          p_data: { slug, city: request.cf?.city || '', country: request.cf?.country || '' },
+        }),
+      );
+    if (method === 'POST' && sponsorMatch[2] === 'checkout')
+      return json(await sponsorCheckout(env, stripeClient(env), slug, await body(request)));
+    throw new HttpError(405, 'Method not allowed');
+  }
   if (method === 'POST' && path === '/api/create-checkout') {
     const input = await body(request);
     const data = { ...checkoutInput(input), email: email(input.email) };
@@ -183,6 +205,28 @@ async function route(request, env) {
   if (path === '/api/me' || path.startsWith('/api/admin/')) await ensureBootstrapAdmin(env, user);
   const command = (action, data = {}) =>
     rpc(env, 'ticket_command', { p_action: action, p_user: user.id, p_data: data });
+  const sponsorCommand = (action, data = {}) =>
+    rpc(env, 'sponsor_command', { p_action: action, p_user: user.id, p_data: data });
+  if (path === '/api/admin/sponsors') {
+    if (method === 'GET') return json(await sponsorCommand('list'));
+    if (method === 'POST')
+      return json(await sponsorCommand('create', sponsorInput(await body(request))), 201);
+  }
+  const adminSponsor = path.match(/^\/api\/admin\/sponsors\/([^/]+)(\/views)?$/);
+  if (adminSponsor) {
+    const id = uuid(adminSponsor[1]);
+    if (method === 'GET' && adminSponsor[2]) return json(await sponsorCommand('views', { id }));
+    if (!adminSponsor[2] && method === 'PATCH') {
+      const input = await body(request);
+      if (!Number.isSafeInteger(input.version) || input.version < 1)
+        throw new HttpError(400, 'Invoice version required');
+      return json(
+        await sponsorCommand('update', { ...sponsorInput(input), id, version: input.version }),
+      );
+    }
+    if (!adminSponsor[2] && method === 'DELETE')
+      return json(await sponsorCommand('delete', { id }));
+  }
   if (method === 'GET' && path === '/api/me') return json(await command('me'));
   if (method === 'GET' && path === '/api/me/tickets')
     return json({ tickets: await command('tickets:list') });
@@ -347,6 +391,17 @@ async function webhook(request, env) {
       return json({ received: true });
     // Reconcile current state rather than older refund-event snapshots.
     const current = await stripe.charges.retrieve(charge.id);
+    if (sessions.data[0].metadata?.type === 'sponsor') {
+      await rpc(env, 'sponsor_command', {
+        p_action: 'refund',
+        p_data: {
+          id: uuid(sessions.data[0].metadata.sponsor_attempt_id),
+          paymentIntent: current.payment_intent,
+          refunded: current.amount_refunded,
+        },
+      });
+      return json({ received: true });
+    }
     await rpc(env, 'process_stripe_event', {
       p_data: {
         eventId: event.id,
@@ -362,6 +417,10 @@ async function webhook(request, env) {
       expand: ['line_items'],
     });
     if (!matchesPayment(env, session, event.livemode)) return json({ received: true });
+    if (session.metadata?.type === 'sponsor') {
+      await sponsorPayment(env, event, session);
+      return json({ received: true });
+    }
     if (session.client_reference_id !== session.metadata.order_id)
       throw new HttpError(400, 'Order reference mismatch');
     await rpc(env, 'process_stripe_event', {

@@ -13,7 +13,7 @@
     "build": "npm run check:styles && tsc && vite build",
     "preview": "vite preview",
     "check:styles": "node scripts/check-styles.mjs",
-    "test": "npm run check:styles && node test/core.test.js && node test/worker.test.js && node test/worker-email.test.js && node test/sign-in.test.js && node test/admin-bootstrap.test.js && node test/ticket-pricing.test.js && node test/email.test.js && node test/rpc.test.js && node test/database.test.js",
+    "test": "npm run check:styles && node test/core.test.js && node test/worker.test.js && node test/worker-email.test.js && node test/sign-in.test.js && node test/admin-bootstrap.test.js && node test/ticket-pricing.test.js && node test/email.test.js && node test/rpc.test.js && node test/database.test.js && node test/sponsor.test.js && node test/sponsor-database.test.js",
     "dev:functions": "node scripts/local-testing.mjs serve",
     "email:dev": "node scripts/local-testing.mjs email",
     "check:functions": "npm run check:worker",
@@ -34,7 +34,8 @@
     "email:check:staging": "wrangler deploy --config workers/wrangler.toml --env staging --dry-run",
     "local:stripe": "node scripts/local-stripe.mjs",
     "local:web": "node scripts/local-testing.mjs web",
-    "local:tmux": "node scripts/local-tmux.mjs"
+    "local:tmux": "node scripts/local-tmux.mjs",
+    "db:sponsors:sql": "node scripts/sponsor-migrations.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.0",
