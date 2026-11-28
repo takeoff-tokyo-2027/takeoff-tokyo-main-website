@@ -40,16 +40,16 @@ const startups: Company[] = [
     src: '/images/logos/startups/atlas.png',
   },
   {
-    name: 'AUBE Security',
-    fullName: 'AUBE Security',
-    url: 'https://www.aubesecurity.com/',
-    src: '/images/logos/startups/aube.png',
+    name: 'Viran',
+    fullName: 'Viran',
+    url: 'https://www.viran.ai/',
+    src: '/images/logos/startups/viran.svg',
   },
   {
-    name: 'Birdy',
-    fullName: 'Birdy Ventures',
-    url: 'https://birdy.co.jp/',
-    src: '/images/logos/startups/birdy.png',
+    name: 'Govnoa',
+    fullName: 'Govnoa',
+    url: 'https://www.govnoa.co.jp/',
+    src: '/images/logos/startups/govnoa.png',
   },
 ];
 
