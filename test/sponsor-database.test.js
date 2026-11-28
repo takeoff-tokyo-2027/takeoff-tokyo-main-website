@@ -174,7 +174,7 @@ test(
     sql(sponsorSQL());
     assert.equal(call('public', { slug: 'late' }).amount, 20000);
     assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'refunded');
-    assert.equal(sql('select count(*) from ticketing_private.website_migrations'), '3');
+    assert.equal(sql('select count(*) from ticketing_private.website_migrations'), '4');
     assert.throws(() => sql(`set role anon; ${query('public', { slug: 'demo-sponsor' })}`));
 
     // Render the same baseline into staging, then apply the website-only addition twice.
@@ -233,6 +233,29 @@ test(
           `update ${schema}.sponsor_checkout_attempts set expires_at=now()-interval '1 minute' where id='${attempt.id}'`,
         );
       }
+
+      await t.test(`${schema}: checkout locks expose an expiry only while timing out`, () => {
+        const slug = 'checkout-countdown';
+        const inv = invoice(slug);
+        const listInvoice = () => command('list', {}, admin).sponsors.find((i) => i.id === inv.id);
+        const first = command('checkout', { ...checkout, slug });
+        assert.equal(listInvoice().checkout_locked, true);
+        assert.equal(Date.parse(listInvoice().checkout_expires_at), Date.parse(first.expires_at));
+        assert.equal(command('public', { slug }).checkout_expires_at, undefined);
+
+        expireLocally(first);
+        assert.equal(listInvoice().checkout_locked, false);
+        assert.equal(listInvoice().checkout_expires_at, null);
+
+        const replacement = command('checkout', { ...checkout, slug });
+        assert.equal(
+          Date.parse(listInvoice().checkout_expires_at),
+          Date.parse(replacement.expires_at),
+        );
+        command('payment', paymentFor(inv, first, { paymentStatus: 'unpaid' }));
+        assert.equal(listInvoice().checkout_locked, true);
+        assert.equal(listInvoice().checkout_expires_at, null);
+      });
 
       await t.test(`${schema}: unpaid completions cannot revive failed or expired attempts`, () => {
         for (const terminal of ['failed', 'expired']) {

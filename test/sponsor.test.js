@@ -53,6 +53,53 @@ test('sponsor validation rejects unsafe amounts, unsupported currencies, malform
   ])
     assert.throws(() => sponsorInput({ ...input, ...invalid }));
 });
+test('sponsor invoices enforce the minimum in each supported currency', () => {
+  for (const [currency, minimum] of Object.entries({ JPY: '¥50', USD: '$0.50', EUR: '€0.50' })) {
+    assert.throws(() => sponsorInput({ ...input, currency, amount: 49 }), {
+      message: `Enter at least ${minimum} ${currency} for a sponsor invoice`,
+      status: 400,
+    });
+    assert.equal(sponsorInput({ ...input, currency, amount: 50 }).amount, 50);
+  }
+});
+test('checkout rejects a legacy invoice below the minimum before reserving an attempt', async (t) => {
+  const calls = [];
+  mockFetch(t, async (_url, options) => {
+    calls.push(JSON.parse(options.body));
+    return Response.json({ amount: 1, currency: 'JPY', status: 'pending' });
+  });
+  const response = await onRequest({
+    request: request('/sponsors/demo-sponsor/checkout', {
+      name: 'Payer',
+      email: 'payer@example.test',
+    }),
+    env,
+  });
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /below the payment minimum/);
+  assert.deepEqual(calls, [{ p_action: 'public', p_data: { slug: 'demo-sponsor' } }]);
+});
+test('checkout reports a higher Stripe minimum as an invoice amount error', async (t) => {
+  const payer = { name: 'Payer', email: 'payer@example.test' };
+  mockFetch(t, async () =>
+    Response.json({ ...input, amount: 50, id: attemptId, expires_at: '2026-11-28T10:00:00Z' }),
+  );
+  const stripe = {
+    checkout: {
+      sessions: {
+        create: async () => {
+          throw Object.assign(new Error('The amount is below the minimum'), {
+            code: 'amount_too_small',
+          });
+        },
+      },
+    },
+  };
+  await assert.rejects(sponsorCheckout(env, stripe, input.slug, payer), {
+    status: 409,
+    message: /below the payment minimum/,
+  });
+});
 test('sponsor checkout uses server snapshot, branding, minor units, idempotency and environment metadata', async (t) => {
   const calls = [];
   const attempt = {
@@ -69,7 +116,7 @@ test('sponsor checkout uses server snapshot, branding, minor units, idempotency 
     assert.equal(options.headers['Content-Profile'], 'staging');
     const data = JSON.parse(options.body);
     calls.push(data);
-    return Response.json(data.p_action === 'checkout' ? attempt : {});
+    return Response.json(data.p_action === 'link' ? {} : attempt);
   });
   const stripe = {
     checkout: {
@@ -105,9 +152,9 @@ test('sponsor checkout uses server snapshot, branding, minor units, idempotency 
   assert.equal(result.url, 'https://checkout.stripe.com/sponsor');
   assert.deepEqual(
     calls.map((c) => c.p_action),
-    ['checkout', 'link'],
+    ['public', 'checkout', 'link'],
   );
-  assert.equal(calls[0].p_data.amount, undefined);
+  assert.equal(calls[1].p_data.amount, undefined);
   attempt.checkout_url = result.url;
   assert.deepEqual(
     await sponsorCheckout(env, {}, 'demo-sponsor', { name: 'Payer', email: attempt.email }),

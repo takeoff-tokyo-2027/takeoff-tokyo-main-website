@@ -1,6 +1,16 @@
 import { HttpError, text, email, uuid, origin, rpc, EVENT } from './core.js';
 import { environment } from './environment.js';
 
+// JPY uses whole yen. USD and EUR use cents.
+const MINIMUM_SPONSOR_AMOUNT = 50;
+
+function checkoutAmountError() {
+  return new HttpError(
+    409,
+    'The invoice amount is below the payment minimum. Ask the Takeoff Tokyo team to update it.',
+  );
+}
+
 export function sponsorSlug(value) {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(value))
     throw new HttpError(
@@ -15,6 +25,12 @@ export function sponsorInput(input) {
     throw new HttpError(400, 'Enter a positive amount of at most 99,999,999 minor units');
   const currency = String(input.currency || '').toUpperCase();
   if (!['JPY', 'USD', 'EUR'].includes(currency)) throw new HttpError(400, 'Choose JPY, USD or EUR');
+  if (input.amount < MINIMUM_SPONSOR_AMOUNT) {
+    const minimum = new Intl.NumberFormat('en', { style: 'currency', currency }).format(
+      currency === 'JPY' ? MINIMUM_SPONSOR_AMOUNT : MINIMUM_SPONSOR_AMOUNT / 100,
+    );
+    throw new HttpError(400, `Enter at least ${minimum} ${currency} for a sponsor invoice`);
+  }
   if (!Array.isArray(input.perks) || input.perks.length > 30)
     throw new HttpError(400, 'Enter at most 30 package perks');
   return {
@@ -34,49 +50,59 @@ export async function sponsorCheckout(env, stripe, slug, input) {
       p_action: action,
       p_data: data,
     });
-  // The transaction snapshots the price and serializes concurrent checkout requests.
-  const attempt = await command('checkout', {
+  const payer = {
     slug: sponsorSlug(slug),
     name: text(input.name, 200, true),
     email: email(input.email),
-  });
+  };
+  // Check legacy invoices before reserving a checkout that Stripe cannot create.
+  const invoice = await command('public', { slug: payer.slug });
+  if (invoice.amount < MINIMUM_SPONSOR_AMOUNT) throw checkoutAmountError();
+
+  // The transaction snapshots the current price and serializes concurrent checkout requests.
+  const attempt = await command('checkout', payer);
   if (attempt.checkout_url) return { url: attempt.checkout_url };
   const base = `${origin(env)}/thanks-${slug}`;
-  const session = await stripe.checkout.sessions.create(
-    {
-      mode: 'payment',
-      adaptive_pricing: { enabled: false },
-      branding_settings: { display_name: 'Takeoff Tokyo 2027' },
-      customer_email: attempt.email,
-      client_reference_id: attempt.id,
-      expires_at: Math.floor(Date.parse(attempt.expires_at) / 1000),
-      metadata: {
-        type: 'sponsor',
-        sponsor_id: attempt.invoice_id,
-        sponsor_attempt_id: attempt.id,
-        event_slug: EVENT,
-        environment: environment(env),
-      },
-      line_items: [
-        {
-          quantity: 1,
-          price_data: {
-            currency: attempt.currency.toLowerCase(),
-            unit_amount: attempt.amount,
-            product_data: {
-              name: `${attempt.sponsor_name} — Takeoff Tokyo 2027 Sponsorship`,
-              ...(attempt.perks.length
-                ? { description: attempt.perks.join('; ').slice(0, 500) }
-                : {}),
+  const session = await stripe.checkout.sessions
+    .create(
+      {
+        mode: 'payment',
+        adaptive_pricing: { enabled: false },
+        branding_settings: { display_name: 'Takeoff Tokyo 2027' },
+        customer_email: attempt.email,
+        client_reference_id: attempt.id,
+        expires_at: Math.floor(Date.parse(attempt.expires_at) / 1000),
+        metadata: {
+          type: 'sponsor',
+          sponsor_id: attempt.invoice_id,
+          sponsor_attempt_id: attempt.id,
+          event_slug: EVENT,
+          environment: environment(env),
+        },
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: attempt.currency.toLowerCase(),
+              unit_amount: attempt.amount,
+              product_data: {
+                name: `${attempt.sponsor_name} — Takeoff Tokyo 2027 Sponsorship`,
+                ...(attempt.perks.length
+                  ? { description: attempt.perks.join('; ').slice(0, 500) }
+                  : {}),
+              },
             },
           },
-        },
-      ],
-      success_url: `${base}?payment=processing`,
-      cancel_url: `${base}?canceled=1`,
-    },
-    { idempotencyKey: `sponsor:${environment(env)}:${attempt.id}` },
-  );
+        ],
+        success_url: `${base}?payment=processing`,
+        cancel_url: `${base}?canceled=1`,
+      },
+      { idempotencyKey: `sponsor:${environment(env)}:${attempt.id}` },
+    )
+    .catch((error) => {
+      if (error?.code === 'amount_too_small') throw checkoutAmountError();
+      throw error;
+    });
   await command('link', { id: attempt.id, sessionId: session.id, url: session.url });
   return { url: session.url };
 }
