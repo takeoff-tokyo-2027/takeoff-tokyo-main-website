@@ -30,7 +30,9 @@ export const App: React.FC = () => {
           <h1 id="hero-title" className="visually-hidden">
             Takeoff Tokyo
           </h1>
-          <p className="event-date">March 17–18, 2027</p>
+          <p className="event-date">
+            Coolest Startup Event in Asia<br>
+            March 17–18, 2027</p>
           <div className="ticket-hero-actions">
             <a
               className="takeoff-button takeoff-button--cyan takeoff-button--size-lg"
