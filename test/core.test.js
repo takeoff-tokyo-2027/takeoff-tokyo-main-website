@@ -129,6 +129,7 @@ test('guest checkout validates email and creates a payment session without authe
           status: 'pending',
           created_at: new Date().toISOString(),
           buyer_email: command.p_data.email,
+          total_amount: 3000,
           discount_amount: 0,
           items: [{ stripe_price_id: 'price_startup', quantity: 1 }],
         });
@@ -287,4 +288,39 @@ test('local and staging reuse only sandbox keys from the workspace baseline', as
   );
   assert.throws(() => sandboxKey({ STRIPE_SECRET_KEY: 'sk_live_example' }));
   assert.throws(() => sandboxKey({ STRIPE_SECRET_KEY: 'sk_test_example' }, 'rk_live_example'));
+});
+
+test('checkout and discount preview reject uncollectible totals before calling Stripe', async (t) => {
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  globalThis.fetch = async (url, options) => {
+    assert.equal(new URL(url).pathname, '/rest/v1/rpc/ticket_command');
+    const cmd = JSON.parse(options.body);
+    return Response.json(
+      cmd.p_action === 'discount:quote'
+        ? { total: 1 }
+        : { status: 'pending', created_at: new Date().toISOString(), total_amount: 1 },
+    );
+  };
+  for (const route of ['discounts/quote', 'create-checkout']) {
+    const response = await onRequest({
+      env: { SUPABASE_URL: 'https://example.test', SUPABASE_SERVICE_ROLE_KEY: 'test' },
+      request: new Request(`https://example.test/api/${route}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          qty: { startup: 1 },
+          name: 'Demo Buyer',
+          email: 'buyer@example.test',
+          requestKey: crypto.randomUUID(),
+          discountCode: 'DEMO',
+        }),
+      }),
+    });
+    assert.equal(response.status, 409);
+    const error = await response.json();
+    assert.match(error.error, /at least ¥50/);
+    if (route === 'create-checkout') assert.equal(error.code, 'checkout_restart_required');
+  }
 });

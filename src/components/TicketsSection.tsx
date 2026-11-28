@@ -2,20 +2,16 @@ import { TakeoffButton } from '@takeoff-tokyo/ui';
 import { type Catalog, money } from '../ticketing/client';
 import '../styles/tickets.css';
 
-const ticketBenefits: Record<string, string[]> = {
-  startup: [
-    'Full event access',
-    'Investor discussions',
-    'Pitch opportunity',
-    'Tailored matchmaking',
+const ticketBenefits = new Map<string, string[]>([
+  [
+    'startup',
+    ['Full event access', 'Investor discussions', 'Pitch opportunity', 'Tailored matchmaking'],
   ],
-  investor: [
-    'Full event access',
-    'Connect with founders',
-    'Meet LPs',
-    'Discover investment opportunities',
+  [
+    'investor',
+    ['Full event access', 'Connect with founders', 'Meet LPs', 'Discover investment opportunities'],
   ],
-};
+]);
 
 interface TicketsSectionProps {
   catalog: Catalog | null;
@@ -72,7 +68,7 @@ export function TicketsSection({
                   {ticket ? money(ticket.amount, ticket.currency) : 'Coming soon'}
                 </p>
                 <ul>
-                  {(ticketBenefits[code] || ['Full event access']).map((benefit) => (
+                  {(ticketBenefits.get(code) ?? ['Full event access']).map((benefit) => (
                     <li key={benefit}>{benefit}</li>
                   ))}
                 </ul>

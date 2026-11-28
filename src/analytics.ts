@@ -1,3 +1,5 @@
+import { legalRoutes } from './pages/LegalPage';
+
 const measurementId = 'G-Y1MHMNDZHN';
 
 declare global {
@@ -8,8 +10,16 @@ declare global {
 }
 
 export function initializeAnalytics() {
+  const { pathname, search, hash } = window.location;
+  const query = new URLSearchParams(search);
+  const publicPage =
+    Object.hasOwn(legalRoutes, pathname.replace(/\/$/, '')) ||
+    (pathname === '/' &&
+      !['order', 'tickets', 'q'].some((key) => query.has(key)) &&
+      !new URLSearchParams(hash.slice(1)).has('transfer'));
   if (
     !import.meta.env.PROD ||
+    !publicPage ||
     !['takeoff-tokyo.com', 'www.takeoff-tokyo.com'].includes(window.location.hostname)
   )
     return;

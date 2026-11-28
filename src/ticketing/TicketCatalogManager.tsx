@@ -332,7 +332,7 @@ export function TicketCatalogManager() {
             {editor.kind === 'price' && (
               <NumberInput
                 label="Price (JPY)"
-                min={1}
+                min={50}
                 max={99999999}
                 step={1}
                 required

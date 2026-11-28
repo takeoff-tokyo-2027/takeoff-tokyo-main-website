@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TakeoffButton, TakeoffInput, TakeoffCard, TakeoffBadge } from '@takeoff-tokyo/ui';
 import type { Session } from '@supabase/supabase-js';
 import { api, ApiError, auth, Catalog, Me, money, Order, Ticket } from './client';
@@ -10,7 +10,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { PanelShell } from './PanelShell';
 import { AccessibleModal } from './AccessibleModal';
 import { AdminPages } from './AdminPages';
-import { statusLabel } from './display';
+import { paymentStatusLabel, ticketStatusLabel, ticketTypeLabel } from './display';
 import { NumberInput } from '../components/NumberInput';
 import { TicketsSection } from '../components/TicketsSection';
 
@@ -216,10 +216,8 @@ export function Ticketing({
       canceled = true;
     };
   }, [open, portal, purchaseOnly, catalogAttempt]);
-  useEffect(() => {
-    if (!open) return;
-    const timer = setTimeout(() => stepHeading.current?.focus(), 0);
-    return () => clearTimeout(timer);
+  useLayoutEffect(() => {
+    if (open) stepHeading.current?.focus();
   }, [checkoutStep, open]);
   useEffect(() => {
     setMe(null);
@@ -450,7 +448,8 @@ export function Ticketing({
     setCheckoutRestart(null);
     setError('');
   }
-  const total = catalog?.types.reduce((sum, t) => sum + t.amount * (qty[t.code] || 0), 0) || 0;
+  const quantityFor = (code: string) => (Object.hasOwn(qty, code) ? qty[code] : 0);
+  const total = catalog?.types.reduce((sum, t) => sum + t.amount * quantityFor(t.code), 0) || 0;
   const selectionInvalid =
     busy ||
     quantity < 1 ||
@@ -563,7 +562,7 @@ export function Ticketing({
                           <>
                             {catalog.types.map((t) => (
                               <div
-                                className={`ticket-quantity${qty[t.code] > 0 ? ' ticket-quantity--picked' : ''}`}
+                                className={`ticket-quantity${quantityFor(t.code) > 0 ? ' ticket-quantity--picked' : ''}`}
                                 key={t.code}
                               >
                                 <span>
@@ -576,7 +575,7 @@ export function Ticketing({
                                   min={0}
                                   max={100}
                                   step={1}
-                                  value={qty[t.code] || 0}
+                                  value={quantityFor(t.code)}
                                   disabled={busy}
                                   onValueChange={(value) =>
                                     setQty((current) => ({ ...current, [t.code]: Number(value) }))
@@ -590,13 +589,13 @@ export function Ticketing({
                                 {unavailable.map(([code, count]) => (
                                   <div className="page-heading" key={code}>
                                     <span>
-                                      {statusLabel(code)} × {count}
+                                      {ticketTypeLabel(code)} × {count}
                                     </span>
                                     <TakeoffButton
                                       type="button"
                                       variant="ghost"
                                       disabled={busy}
-                                      aria-label={`Remove ${statusLabel(code)}`}
+                                      aria-label={`Remove ${ticketTypeLabel(code)}`}
                                       onClick={() => removeUnavailable(code)}
                                     >
                                       Remove
@@ -614,7 +613,7 @@ export function Ticketing({
                                 .map(([code, count]) => (
                                   <p key={code}>
                                     {catalog.types.find((t) => t.code === code)?.label ||
-                                      statusLabel(code)}{' '}
+                                      ticketTypeLabel(code)}{' '}
                                     × {count}
                                   </p>
                                 ))}
@@ -710,7 +709,9 @@ export function Ticketing({
                               <div className="ticket-error" role="alert">
                                 <p>{error}</p>
                                 {checkoutRestart?.reason === 'completed' && (
-                                  <Link to="/account">View purchases</Link>
+                                  <Link reloadDocument to="/account">
+                                    View purchases
+                                  </Link>
                                 )}
                               </div>
                             )}
@@ -816,7 +817,7 @@ export function Ticketing({
                                         : 'warning'
                                   }
                                 >
-                                  {statusLabel(t.status)}
+                                  {ticketStatusLabel(t.status)}
                                 </TakeoffBadge>
                               </div>
                               <small className="ticket-reference">Ticket {t.id.slice(0, 8)}</small>
@@ -974,7 +975,8 @@ export function Ticketing({
                     {selectedId && activeOrder && (
                       <div className="ticket-card">
                         <h4>
-                          Order {activeOrder.id.slice(0, 8)} · {activeOrder.status}
+                          Order {activeOrder.id.slice(0, 8)} ·{' '}
+                          {paymentStatusLabel(activeOrder.status)}
                         </h4>
                         {activeOrder.discount_code && (
                           <p>
@@ -990,7 +992,7 @@ export function Ticketing({
                         ))}
                         {activeOrder.tickets?.map((t) => (
                           <p key={t.id}>
-                            Ticket {t.id.slice(0, 8)}: {t.status} ·{' '}
+                            Ticket {t.id.slice(0, 8)}: {ticketStatusLabel(t.status)} ·{' '}
                             {t.held_by_buyer ? 'In your account' : 'Transferred'}
                           </p>
                         ))}
@@ -1004,7 +1006,7 @@ export function Ticketing({
                           onClick={() => route(`/account/orders/${o.id}`)}
                         >
                           {new Date(o.created_at).toLocaleDateString()} ·{' '}
-                          <span className="order-status">{statusLabel(o.status)}</span>
+                          <span className="order-status">{paymentStatusLabel(o.status)}</span>
                           <strong>{money(o.total_amount)}</strong>
                           <span className="order-reference">{o.id.slice(0, 8)}</span>
                         </button>
@@ -1078,8 +1080,8 @@ export function Ticketing({
         email={session?.user.email}
         signOut={() =>
           void run(async () => {
-            await auth!.auth.signOut();
-            setSession(null);
+            const { error } = await auth!.auth.signOut();
+            if (error) throw error;
           })
         }
       >

@@ -5,7 +5,8 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   webServer: {
-    command: 'npm run dev:frontend -- --host 127.0.0.1 --port 4173 --strictPort',
+    // Build all chunks before accepting a test visit, including the lazy QR generator.
+    command: 'npm run test:browser:serve',
     // strictPort rejects occupied ports; Vite prints its URL only after listening.
     wait: { stdout: /http:\/\/127\.0\.0\.1:4173\// },
     stdout: 'pipe',

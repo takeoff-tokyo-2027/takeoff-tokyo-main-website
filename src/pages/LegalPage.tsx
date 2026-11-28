@@ -55,12 +55,11 @@ const documents = {
           </li>
           <li>The Company is not responsible for replacing lost or damaged Event Passes.</li>
         </ol>
-        <h2>Refund and Cancellation</h2>
+        <h2>Cancellation</h2>
         <ol>
           <li>
-            All Ticket purchases and made at the Ticket Shop are final and Tickets are
-            non-refundable. Please note that there is no cooling-off period nor a 14-day right to
-            cancel purchases of Tickets to the Event.
+            Please note that there is no cooling-off period nor a 14-day right to cancel purchases
+            of Tickets to the Event.
           </li>
           <li>
             It is not permitted to allocate the Ticket to a third party unless otherwise expressly
@@ -77,17 +76,11 @@ const documents = {
           <li>
             Where there has been any re-sale or attempted re-sale of any Tickets (or any other
             breach of this term), the Company reserves the right to cancel the relevant Tickets with
-            immediate effect without refund.
+            immediate effect.
           </li>
           <li>
             The Company is not liable for the granting of any VISAs that are required to attend any
-            Event or conference. In the event that an attendee's VISA is not granted, Tickets will
-            not be refunded for any Event.
-          </li>
-          <li>
-            If an Event is canceled due to a cause attributable to the Company (save for Force
-            Majeure Events), the Company will reimburse you such the price of the ticket, as set out
-            by the Company. In such cases, The Company will instruct You on the reimbursement.
+            Event or conference.
           </li>
         </ol>
         <h2>Event Pass Pick-Up</h2>
@@ -115,8 +108,7 @@ const documents = {
           <li>
             You agree to carry a photo identification with You at all times during the Event. You
             agree to show such identification upon request. If no such verification can be provided,
-            the Company reserves the right to cancel the relevant Tickets with immediate effect
-            without a refund.
+            the Company reserves the right to cancel the relevant Tickets with immediate effect.
           </li>
         </ol>
         <p>
@@ -137,12 +129,6 @@ const documents = {
           <li>
             In the event of an unexpected incident independent of The Company, The Company reserves
             the right to make changes to the date and time prior to the Event.
-          </li>
-          <li>
-            In the case of rescheduling an Event, Your Ticket may be returned by a deadline
-            determined by The Company, however, preferably immediately after the announcement of the
-            new Event date. After the deadline has expired, The Company will not receive any claims
-            for reimbursement.
           </li>
           <li>
             The Company reserves the right to make changes to the Events prior to the date of the
@@ -346,8 +332,8 @@ const documents = {
           <dd>Immediately after the completion of ticket payment process</dd>
         </div>
         <div>
-          <dt>Returns/Cancellations</dt>
-          <dd>Generally, returns and cancellations after purchasing tickets are not accepted</dd>
+          <dt>Cancellations</dt>
+          <dd>Generally, cancellations after purchasing tickets are not accepted</dd>
         </div>
       </dl>
     ),

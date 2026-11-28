@@ -106,9 +106,12 @@ export async function sponsorCheckout(env, stripe, slug, input) {
       { idempotencyKey: `sponsor:${environment(env)}:${attempt.id}` },
     )
     .catch(async (error) => {
-      if (error?.code === 'amount_too_small') {
+      if (
+        error?.code === 'amount_too_small' ||
+        (error?.type === 'StripeInvalidRequestError' && error.statusCode === 400)
+      ) {
         await command('creation_rejected', { id: attempt.id });
-        throw checkoutAmountError();
+        if (error.code === 'amount_too_small') throw checkoutAmountError();
       }
       throw error;
     });
