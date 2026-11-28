@@ -14,6 +14,8 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
       });
     if (route.request().method() === 'PATCH') {
       const data = route.request().postDataJSON();
+      expect(data.slug).toBe('demo-sponsor-custom');
+      expect(data.perks).toEqual(['Logo placement', 'Event listing']);
       invoices[0] = { ...invoices[0], ...data, version: Number(invoices[0].version) + 1 };
       return route.fulfill({ json: invoices[0] });
     }
@@ -24,7 +26,8 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
     if (route.request().method() === 'POST') {
       const data = route.request().postDataJSON();
       expect(data.amount).toBe(12550);
-      expect(data.perks).toEqual(['Booth', 'Logo']);
+      expect(data.slug).toBe('demo-sponsor-custom');
+      expect(data.perks).toEqual(['Exhibition booth', 'Logo placement']);
       invoices = [
         {
           ...data,
@@ -51,23 +54,68 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
   ).toBeVisible();
   await page.getByRole('button', { name: 'Create sponsor invoice' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Sponsor name').fill('Demo Sponsor');
-  await dialog.getByLabel('URL slug').fill('demo-sponsor');
+  const sponsorName = dialog.getByLabel('Sponsor name');
+  const slug = dialog.getByLabel('URL slug');
+  await sponsorName.fill('架空協賛社');
+  await expect(slug).toHaveValue(/^sponsor-[a-f0-9]{8}$/);
+  await sponsorName.fill('Ｄｅｍｏ Sponsor');
+  await expect(slug).toHaveValue('demo-sponsor');
+  await sponsorName.fill('Demo Sponsor Team');
+  await expect(slug).toHaveValue('demo-sponsor-team');
+  await slug.fill('demo-sponsor-custom');
+  await sponsorName.fill('Demo Sponsor');
+  await expect(slug).toHaveValue('demo-sponsor-custom');
   await dialog.getByLabel('Currency', { exact: true }).selectOption('USD');
   await dialog.getByLabel('Amount (USD').fill('125.50');
-  await dialog.getByLabel('Package perks').fill('Booth\nLogo');
+  const perks = dialog.getByRole('group', { name: 'Package perks (up to 30)' });
+  const firstPerk = perks.getByRole('textbox', { name: 'Perk 1' });
+  const secondPerk = perks.getByRole('textbox', { name: 'Perk 2' });
+  await expect(perks.getByRole('textbox')).toHaveCount(1);
+  await expect(perks.getByRole('button', { name: 'Add perk' })).toHaveCount(0);
+  await expect(firstPerk).toHaveAttribute('enterkeyhint', 'enter');
+  await firstPerk.pressSequentially('Exhibition booth');
+  await firstPerk.press('Enter');
+  await expect(secondPerk).toBeFocused();
+  await secondPerk.fill('Logo placement');
+  await secondPerk.press('Enter');
   await dialog.getByRole('button', { name: 'Save invoice' }).click();
   await expect(page.getByText('$125.50', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '1 view', exact: true }).click();
   await expect(dialog.getByText('Tokyo, JP')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await sponsorName.fill('Demo Sponsor Revised');
+  await expect(slug).toHaveValue('demo-sponsor-custom');
+  await expect(firstPerk).toHaveValue('Exhibition booth');
+  await expect(secondPerk).toHaveValue('Logo placement');
+  await perks.getByRole('button', { name: 'Remove perk 1' }).click();
+  await expect(firstPerk).toHaveValue('Logo placement');
+  await expect(firstPerk).toBeFocused();
+  await firstPerk.press('Enter');
+  await secondPerk.fill('Event listing');
   await dialog.getByLabel('Amount (USD').fill('150.00');
   await dialog.getByRole('button', { name: 'Save invoice' }).click();
   await expect(page.getByText('$150.00', { exact: true })).toBeVisible();
+  await page.clock.install();
   invoices[0].checkout_locked = true;
+  invoices[0].checkout_expires_at = new Date(
+    (await page.evaluate(() => Date.now())) + 120_000,
+  ).toISOString();
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(
+    page.getByText(/Checkout in Progress\. Refresh or retry operations in (02:00|01:59)/),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
+  await page.clock.fastForward(60_000);
+  await expect(
+    page.getByText(/Checkout in Progress\. Refresh or retry operations in (01:00|00:59)/),
+  ).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect(page.getByText('Checkout timer ended. Refresh for invoice status.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
+  invoices[0].checkout_expires_at = null;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByText('Checkout in Progress. Refresh for updates.')).toBeVisible();
   invoices[0].status = 'paid';
   invoices[0].checkout_locked = false;
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -103,7 +151,7 @@ test('public sponsor links require no sign-in and confirm only server-verified p
       json: {
         name: 'Demo Sponsor',
         slug: 'demo-sponsor',
-        amount: 100000,
+        amount: 99_999_999,
         currency: 'JPY',
         perks: ['Booth'],
         status,
@@ -114,13 +162,24 @@ test('public sponsor links require no sign-in and confirm only server-verified p
     route.fulfill({ body: 'Secure checkout' }),
   );
   await page.goto('/thanks-demo-sponsor?paid=1');
-  await expect(page.getByRole('heading', { name: 'Demo Sponsor Sponsorship' })).toBeVisible();
-  await expect(page.getByText('Sponsorship confirmed!', { exact: false })).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('heading', { name: 'Sponsorship invoice' })).toBeVisible();
+  await expect(page.getByText('Demo Sponsor', { exact: true })).toBeVisible();
+  await expect(page.getByText('Amount due', { exact: true })).toBeVisible();
+  const amount = page.getByText('¥99,999,999', { exact: true });
+  await expect(amount).toBeVisible();
+  await expect(page.getByText('Paid', { exact: true })).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 844 });
   await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+  expect(
+    await amount.evaluate((element) => {
+      const text = document.createRange();
+      text.selectNodeContents(element);
+      return text.getClientRects().length;
+    }),
+  ).toBe(1);
   await page.screenshot({ path: test.info().outputPath('sponsor-mobile.png'), fullPage: true });
   await page.getByLabel('Contact name').fill('Payer');
   await page.getByLabel('Receipt email').fill('payer@example.test');
@@ -129,7 +188,10 @@ test('public sponsor links require no sign-in and confirm only server-verified p
   expect(checkouts).toBe(1);
   status = 'paid';
   await page.goto('/thanks-demo-sponsor?payment=processing');
-  await expect(page.getByText('Sponsorship confirmed!', { exact: false })).toBeVisible();
+  const invoiceFooter = page.locator('.sponsor-invoice > footer:last-child');
+  await expect(invoiceFooter.getByRole('status').getByText('Paid', { exact: true })).toBeVisible();
+  await expect(page.getByText('Invoice total', { exact: true })).toBeVisible();
+  await expect(page.getByText('Amount due', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toHaveCount(0);
 });
 
