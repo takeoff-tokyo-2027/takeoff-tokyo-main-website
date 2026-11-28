@@ -27,6 +27,12 @@ const startups: Company[] = [
     url: 'https://www.govnoa.co.jp/',
     src: '/images/logos/startups/govnoa.png',
   },
+  {
+    name: 'Base and Power City Corp',
+    fullName: 'Base and Power City Corp',
+    url: 'https://www.baseandpowercity.com/',
+    src: '/images/logos/startups/baseandpower.png',
+  },
 ];
 
 const investors: Company[] = [
