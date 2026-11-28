@@ -13,7 +13,8 @@ function queuesEmail(method, path) {
 
 export default {
   async fetch(request, env, ctx) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     if (pathname === '/api' || pathname.startsWith('/api/')) {
       const response = await onRequest({ request, env });
       if (response.ok && queuesEmail(request.method, pathname.replace(/\/$/, ''))) {
@@ -21,6 +22,17 @@ export default {
         ctx.waitUntil(drainOutbox(env));
       }
       return response;
+    }
+    if (
+      env.APP_ENV === 'production' &&
+      ['GET', 'HEAD'].includes(request.method) &&
+      [
+        'http://takeoff-tokyo.com',
+        'http://www.takeoff-tokyo.com',
+        'https://www.takeoff-tokyo.com',
+      ].includes(url.origin)
+    ) {
+      return Response.redirect(`https://takeoff-tokyo.com${pathname}${url.search}`, 308);
     }
     return env.ASSETS.fetch(request);
   },

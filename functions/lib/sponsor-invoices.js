@@ -55,12 +55,21 @@ export async function sponsorCheckout(env, stripe, slug, input) {
     name: text(input.name, 200, true),
     email: email(input.email),
   };
-  // Check legacy invoices before reserving a checkout that Stripe cannot create.
-  const invoice = await command('public', { slug: payer.slug });
-  if (invoice.amount < MINIMUM_SPONSOR_AMOUNT) throw checkoutAmountError();
-
   // The transaction snapshots the current price and serializes concurrent checkout requests.
-  const attempt = await command('checkout', payer);
+  let attempt = await command('checkout', payer);
+  while (attempt.verify_session_id) {
+    const previous = await stripe.checkout.sessions.retrieve(attempt.verify_session_id);
+    if (
+      previous.id !== attempt.verify_session_id ||
+      previous.status !== 'expired' ||
+      previous.payment_status !== 'unpaid'
+    )
+      throw new HttpError(
+        409,
+        'The previous checkout is awaiting confirmation. Please check again shortly.',
+      );
+    attempt = await command('checkout', { ...payer, expiredSessionId: previous.id });
+  }
   if (attempt.checkout_url) return { url: attempt.checkout_url };
   const base = `${origin(env)}/thanks-${slug}`;
   const session = await stripe.checkout.sessions
@@ -91,13 +100,16 @@ export async function sponsorCheckout(env, stripe, slug, input) {
             },
           },
         ],
-        success_url: `${base}?payment=processing`,
+        success_url: `${base}?payment=processing&attempt=${attempt.id}`,
         cancel_url: `${base}?canceled=1`,
       },
       { idempotencyKey: `sponsor:${environment(env)}:${attempt.id}` },
     )
-    .catch((error) => {
-      if (error?.code === 'amount_too_small') throw checkoutAmountError();
+    .catch(async (error) => {
+      if (error?.code === 'amount_too_small') {
+        await command('creation_rejected', { id: attempt.id });
+        throw checkoutAmountError();
+      }
       throw error;
     });
   await command('link', { id: attempt.id, sessionId: session.id, url: session.url });
