@@ -10,9 +10,7 @@ export const AboutSection: React.FC = () => (
       <div className="about-content">
         <div className="about-copy">
           <p>
-            Lorem ipsum dolor sit amet,  consectetur adipiscing elit. Sed do eiusmod tempor
-            incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud
-            exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. 1
+            Started in 2023, Takeoff Tokyo brings together the best founders, investors and companies on the planet. Startups will go head to head in a pitch contest, entrepreneurs and investors will share their experiences on panel discussions.
           </p>
           <p>
             Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat
