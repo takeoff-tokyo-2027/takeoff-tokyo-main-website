@@ -8,6 +8,7 @@ const versions = [
   '20261128090001_sponsor_payment_state_fixes.sql',
   '20261128090002_sponsor_invoice_reconciliation.sql',
   '20261128090003_sponsor_checkout_countdown.sql',
+  '20261128090004_sponsor_checkout_safeguards.sql',
 ];
 export function sponsorSQL(staging = false) {
   const schema = staging ? 'staging' : 'public';
