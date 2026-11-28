@@ -9,7 +9,6 @@ export const websiteMigrations = [
   '20261128090002_sponsor_invoice_reconciliation.sql',
   '20261128090003_sponsor_checkout_countdown.sql',
   '20261128090004_sponsor_checkout_safeguards.sql',
-  '20261128092436_discount_use_limits.sql',
   '20261128090005_sponsor_slug_and_crew_issuance.sql',
   '20261128090416_sponsor_payment_lifecycle.sql',
   '20261128090417_checkout_only_events.sql',
