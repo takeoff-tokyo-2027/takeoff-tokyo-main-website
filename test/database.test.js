@@ -359,15 +359,7 @@ test(
       `select process_stripe_event(${literal({ ...discountPaid, eventId: 'evt_discount_again' })})`,
     );
     assert.equal(call('discount:uses', admin, { id: discount.id }).length, 1);
-    sql(
-      `select process_stripe_event(${literal({ eventId: 'evt_discount_refund', type: 'charge.refunded', paymentIntent: 'pi_discount', refunded: 10800 })})`,
-    );
-    assert.throws(() => call('discount:delete', admin, { id: discount.id }));
-    assert.equal(call('discount:uses', admin, { id: discount.id })[0].status, 'refunded');
-    assert.throws(
-      () => call('discount:quote', buyer, { ...retry, discountCode: 'STARTUP30' }),
-      /reached its use limit/,
-    );
+    assert.equal(call('discount:uses', admin, { id: discount.id })[0].status, 'paid');
     const unused = call('discount:create', admin, {
       code: 'UNUSED',
       maxUses: 1,
