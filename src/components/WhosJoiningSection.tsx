@@ -10,41 +10,10 @@ interface Company {
 // First desktop row from Super Office Hours 2026; edit these lists for this event.
 const startups: Company[] = [
   {
-    name: 'Adora',
-    fullName: 'Adora株式会社 (Adora Inc.)',
-    url: 'https://www.kodomamo.com/',
-    src: '/images/logos/startups/adora.png',
-  },
-  {
-    name: 'Alice',
-    fullName: 'Alice',
-    url: 'https://project-alice.us/',
-    src: '/images/logos/startups/alice.png',
-  },
-  {
-    name: 'Alice',
-    fullName: 'Alice',
-    url: 'https://project-alice.us/',
-    src: '/images/logos/startups/alice.png',
-  },
-  
-  {
     name: 'Ekei Labs',
     fullName: 'Ekei Labs',
     url: 'https://www.ekeilabs.com/',
     src: '/images/logos/startups/ekei.png',
-  },
-  {
-    name: 'Anosa AI',
-    fullName: 'Anosa AI',
-    url: 'https://www.anosa.ai/',
-    src: '/images/logos/startups/anosa.png',
-  },
-  {
-    name: 'Atlas',
-    fullName: 'Atlas Technologies AS (Atlas.co)',
-    url: 'https://atlas.co/',
-    src: '/images/logos/startups/atlas.png',
   },
   {
     name: 'Viran',
@@ -66,42 +35,6 @@ const investors: Company[] = [
     fullName: 'Partners Fund',
     url: 'https://partnersfund.vc/',
     src: '/images/logos/investors/partnersfund.png',
-  },
-  {
-    name: 'Alpha VC',
-    fullName: '株式会社ALPHA (ALPHA / ALPHA VC)',
-    url: 'https://alphavc.jp/',
-    src: '/images/logos/investors/alpha.png',
-  },
-  {
-    name: 'Antler',
-    fullName: 'Antler (Antler Japan)',
-    url: 'https://www.antler.co/',
-    src: '/images/logos/investors/antler.png',
-  },
-  {
-    name: 'Archetype Ventures',
-    fullName: 'アーキタイプベンチャーズ株式会社 (Archetype Ventures)',
-    url: 'https://archetype.vc/',
-    src: '/images/logos/investors/archetype.png',
-  },
-  {
-    name: 'Apollo Capital',
-    fullName: '株式会社アポロ・キャピタル (Apollo Capital Inc.)',
-    url: 'https://apollocap.co.jp/',
-    src: '/images/logos/investors/apollo.png',
-  },
-  {
-    name: 'Artemis Ventures',
-    fullName: 'ARTEMIS VENTURES, LTD.',
-    url: 'https://www.artemis-ventures.vc/',
-    src: '/images/logos/investors/artemis.png',
-  },
-  {
-    name: 'Atrae',
-    fullName: '株式会社アトラエ (Atrae, Inc.)',
-    url: 'https://atrae.co.jp/',
-    src: '/images/logos/investors/atrae.svg',
   },
 ];
 
