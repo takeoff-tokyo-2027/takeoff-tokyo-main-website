@@ -186,7 +186,7 @@ test(
     // Render the same baseline into staging, then apply the website-only addition twice.
     sql('create schema staging; create schema staging_private');
     for (const file of readdirSync(new URL('../supabase/migrations/', import.meta.url))
-      .filter((f) => f.endsWith('.sql') && !f.includes('sponsor'))
+      .filter((f) => f.endsWith('.sql') && f < '20261128090000')
       .sort())
       sql(
         readFileSync(new URL('../supabase/migrations/' + file, import.meta.url), 'utf8')

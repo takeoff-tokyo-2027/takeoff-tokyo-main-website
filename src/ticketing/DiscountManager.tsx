@@ -12,6 +12,7 @@ interface Discount {
   tickets: string[];
   active: boolean;
   usage_count: number;
+  max_uses: number | null;
   deleted_at: string | null;
 }
 interface Use {
@@ -24,6 +25,12 @@ interface Use {
   currency: string;
   status: string;
 }
+function discountStatus(discount: Discount) {
+  if (discount.deleted_at) return 'Deleted';
+  if (discount.max_uses != null && discount.usage_count >= discount.max_uses) return 'Expired';
+  return discount.active ? 'Active' : 'Inactive';
+}
+
 export function DiscountManager() {
   const selectedId = useLocation().pathname.match(/^\/admin\/discounts\/([^/]+)/)?.[1];
   const [formOpen, setFormOpen] = useState(false);
@@ -33,6 +40,7 @@ export function DiscountManager() {
   const [editing, setEditing] = useState<Discount | null>(null);
   const [code, setCode] = useState('');
   const [percentage, setPercentage] = useState('10');
+  const [maxUses, setMaxUses] = useState('');
   const [tickets, setTickets] = useState<string[]>([]);
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -71,6 +79,7 @@ export function DiscountManager() {
     setEditing(d);
     setCode(d?.code || '');
     setPercentage(String(d?.percentage || 10));
+    setMaxUses('');
     setTickets(d?.tickets || []);
     setActive(d?.active ?? true);
   }
@@ -107,7 +116,13 @@ export function DiscountManager() {
               await api(
                 `/admin/discounts${editing ? `/${editing.id}` : ''}`,
                 editing ? 'PATCH' : 'POST',
-                { code, percentage: Number(percentage), tickets, active },
+                {
+                  code,
+                  percentage: Number(percentage),
+                  tickets,
+                  active,
+                  ...(!editing && { maxUses: Number(maxUses) }),
+                },
               );
               edit(null);
               setFormOpen(false);
@@ -171,6 +186,17 @@ export function DiscountManager() {
               </TakeoffButton>
             ))}
           </div>
+          {!editing && (
+            <NumberInput
+              label="Maximum uses"
+              value={maxUses}
+              onValueChange={setMaxUses}
+              min={1}
+              max={2147483647}
+              required
+              disabled={busy}
+            />
+          )}
           <label className="ticket-checkbox">
             <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
             Active
@@ -204,13 +230,16 @@ export function DiscountManager() {
           <article className="ticket-card discount-card" key={d.id}>
             <div className="page-heading">
               <h3>{d.code}</h3>
-              <TakeoffBadge variant={d.active && !d.deleted_at ? 'cyan' : 'neutral'}>
-                {d.deleted_at ? 'Deleted' : d.active ? 'Active' : 'Inactive'}
+              <TakeoffBadge variant={discountStatus(d) === 'Active' ? 'cyan' : 'neutral'}>
+                {discountStatus(d)}
               </TakeoffBadge>
             </div>
             <div className="catalog-price">
               <strong>{d.percentage}% off</strong>
-              <span>{d.usage_count} paid uses</span>
+              <span>
+                {d.usage_count}
+                {d.max_uses != null && ` of ${d.max_uses}`} paid uses
+              </span>
             </div>
             <p>
               {d.tickets
