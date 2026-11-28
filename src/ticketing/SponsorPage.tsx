@@ -6,15 +6,36 @@ import type { Sponsor } from './SponsorInvoices';
 import logo from '@takeoff-tokyo/ui/assets/takeoff_tokyo.svg';
 import '../styles/sponsors.css';
 
-type PublicInvoice = Sponsor & { attempt_status: string | null };
+type PublicInvoice = Sponsor & { attempt_status?: string | null };
 
 function awaitingPayment(invoice: PublicInvoice) {
+  if (invoice.status !== 'pending' && invoice.status !== 'processing') return false;
+  // Older Workers omitted the attempt status. A newer Worker returns null if no attempt matches.
   return (
-    (invoice.status === 'pending' || invoice.status === 'processing') &&
-    (invoice.attempt_status === 'pending' ||
-      invoice.attempt_status === 'processing' ||
-      (invoice.status === 'processing' && invoice.attempt_status == null))
+    invoice.attempt_status === undefined ||
+    invoice.attempt_status === 'pending' ||
+    invoice.attempt_status === 'processing' ||
+    (invoice.status === 'processing' && invoice.attempt_status === null)
   );
+}
+
+function InvoicePaymentStatus({ status }: { status: Sponsor['status'] }) {
+  switch (status) {
+    case 'paid':
+      return (
+        <footer className="sponsor-invoice-footer">
+          <TakeoffBadge variant="success" icon={<span aria-hidden="true">✓</span>} role="status">
+            Paid
+          </TakeoffBadge>
+        </footer>
+      );
+    case 'processing':
+      return (
+        <p role="status">Payment is processing. Confirmation will appear after verification.</p>
+      );
+    default:
+      return <p role="status">This payment needs review. Please contact the Takeoff Tokyo team.</p>;
+  }
 }
 
 export function SponsorPage() {
@@ -28,6 +49,7 @@ export function SponsorPage() {
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [pollingPaused, setPollingPaused] = useState(false);
   const tracked = useRef('');
   useEffect(() => {
     let canceled = false;
@@ -40,19 +62,23 @@ export function SponsorPage() {
       : returned
         ? '?payment=processing'
         : '';
-    const load = () =>
-      api<PublicInvoice>(`/sponsors/${encodeURIComponent(slug)}${query}`)
-        .then((result) => {
-          if (canceled) return;
-          setSponsor(result);
-          if (returned && awaitingPayment(result)) timer = setTimeout(load, 5000);
-        })
-        .catch((e) => {
-          if (!canceled) {
-            setError(e.message);
-            setMissing(e instanceof ApiError && e.status === 404);
-          }
-        });
+    setPollingPaused(false);
+    let attempts = 0;
+    async function load() {
+      try {
+        const result = await api<PublicInvoice>(`/sponsors/${encodeURIComponent(slug)}${query}`);
+        if (canceled) return;
+        setSponsor(result);
+        if (returned && awaitingPayment(result)) {
+          if (++attempts < 24) timer = setTimeout(load, 5000);
+          else setPollingPaused(true);
+        }
+      } catch (e) {
+        if (canceled) return;
+        setError((e as Error).message);
+        setMissing(e instanceof ApiError && e.status === 404);
+      }
+    }
     void load();
     return () => {
       canceled = true;
@@ -125,28 +151,15 @@ export function SponsorPage() {
                 {sponsor.status === 'pending' && ' You can try again below.'}
               </p>
             )}
-          {paid ? (
-            <footer className="sponsor-invoice-footer">
-              <TakeoffBadge
-                variant="success"
-                icon={<span aria-hidden="true">✓</span>}
-                role="status"
-              >
-                Paid
-              </TakeoffBadge>
-            </footer>
-          ) : sponsor.status !== 'pending' ? (
-            <p role="status">
-              {sponsor.status === 'processing'
-                ? 'Payment is processing. Confirmation will appear after verification.'
-                : sponsor.status === 'refunded'
-                  ? 'This sponsorship payment has been refunded.'
-                  : 'This payment needs review. Please contact the Takeoff Tokyo team.'}
-            </p>
+          {sponsor.status !== 'pending' ? (
+            <InvoicePaymentStatus status={sponsor.status} />
           ) : returned && awaitingPayment(sponsor) ? (
-            <p role="status">
-              Waiting for verified payment confirmation. This page updates automatically.
-            </p>
+            !pollingPaused &&
+            !error && (
+              <p role="status">
+                Waiting for verified payment confirmation. This page updates automatically.
+              </p>
+            )
           ) : (
             <>
               {params.has('canceled') && <p>Payment was canceled. You can resume below.</p>}
@@ -178,6 +191,14 @@ export function SponsorPage() {
             </>
           )}
         </TakeoffCard>
+      )}
+      {pollingPaused && (
+        <div role="status">
+          <p>Payment confirmation is still pending.</p>
+          <TakeoffButton variant="secondary" onClick={() => setRevision((v) => v + 1)}>
+            Check payment status
+          </TakeoffButton>
+        </div>
       )}
       {error && (
         <div role="alert">

@@ -35,9 +35,9 @@ test('unrecognized emails and database failures never issue an OTP', async (t) =
       return databaseResponse;
     };
     const response = await onRequest({ request: request({ email: 'Unknown@Example.com' }), env });
-    assert.equal(response.status, databaseResponse.ok ? 403 : 409);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { sent: true });
     assert.equal(calls, 1);
-    assert.ok(!(await response.text()).includes(env.SUPABASE_SERVICE_ROLE_KEY));
   }
 });
 
@@ -102,12 +102,12 @@ test('transfer sign-in requires a valid token and passes only its hash to the da
         env,
       })
     ).status,
-    403,
+    200,
   );
   assert.equal(calls, 1);
 });
 
-test('OTP errors preserve rate limits and cross-origin requests cannot send codes', async (t) => {
+test('upstream OTP throttling stays private and cross-origin requests cannot send codes', async (t) => {
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
@@ -120,7 +120,8 @@ test('OTP errors preserve rate limits and cross-origin requests cannot send code
       : Response.json({}, { status: 429 });
   };
   const response = await onRequest({ request: request({ email: 'holder@example.com' }), env });
-  assert.equal(response.status, 429);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { sent: true });
   assert.equal(calls, 2);
   const foreign = request({ email: 'holder@example.com' });
   foreign.headers.set('Origin', 'https://evil.example');
@@ -181,5 +182,33 @@ test('staging Worker origin permits checked sign-in and rejects foreign origins'
     });
     assert.equal(response.status, origin === staging.SITE_URL ? 200 : 403);
     assert.equal(calls, origin === staging.SITE_URL ? 2 : 0);
+  }
+});
+
+test('the Worker acknowledges before the eligibility lookup finishes', async (t) => {
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  let resolveLookup;
+  const lookup = new Promise((resolve) => {
+    resolveLookup = resolve;
+  });
+  globalThis.fetch = async () => lookup;
+  let delivery;
+  try {
+    const response = await onRequest({
+      request: request({ email: 'visitor@example.test' }),
+      env,
+      waitUntil: (task) => {
+        delivery = task;
+      },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { sent: true });
+    assert.ok(delivery);
+  } finally {
+    resolveLookup(Response.json(false));
+    await delivery;
   }
 });

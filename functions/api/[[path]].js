@@ -1,9 +1,17 @@
 import {
   newTicketInput,
   editTicketInput,
+  editTicketCatalog,
   priceInput,
+  checkTicketTotal,
   applyTicketPrice,
 } from '../lib/ticket-pricing.js';
+import {
+  orderPayment,
+  sponsorInvoice,
+  registrationPayment,
+  registrationPaymentStatus,
+} from '../lib/payment-status.js';
 import { requestSignIn } from '../lib/sign-in.js';
 import { ensureBootstrapAdmin } from '../lib/admin-bootstrap.js';
 import {
@@ -35,9 +43,9 @@ import {
   discountInput,
 } from '../lib/core.js';
 
-export async function onRequest({ request, env }) {
+export async function onRequest({ request, env, waitUntil, onPaymentConfirmed }) {
   try {
-    return await route(request, env);
+    return await route(request, env, waitUntil, onPaymentConfirmed);
   } catch (error) {
     if (!(error instanceof HttpError))
       console.error('Ticket API failure', error.name, error.message);
@@ -59,7 +67,19 @@ function stripeClient(env) {
     { httpClient: Stripe.createFetchHttpClient(), maxNetworkRetries: 2 },
   );
 }
-async function route(request, env) {
+function lazyCatalogStripe(env) {
+  let client;
+  const stripe = () => (client ??= stripeClient(env));
+  return {
+    get products() {
+      return stripe().products;
+    },
+    get prices() {
+      return stripe().prices;
+    },
+  };
+}
+async function route(request, env, waitUntil, onPaymentConfirmed) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '');
   const method = request.method;
@@ -68,7 +88,8 @@ async function route(request, env) {
     request.headers.get('X-Takeoff-Environment') !== environment(env)
   )
     throw new HttpError(409, 'Frontend and API environments do not match');
-  if (method === 'POST' && path === '/api/stripe-webhook') return webhook(request, env);
+  if (method === 'POST' && path === '/api/stripe-webhook')
+    return webhook(request, env, onPaymentConfirmed);
   if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(method))
     throw new HttpError(405, 'Method not allowed');
   if (method !== 'GET' && request.headers.get('Origin') && !allowedOrigin(env, request))
@@ -76,7 +97,7 @@ async function route(request, env) {
   if (method === 'GET' && path === '/api/ticket-types')
     return json(await rpc(env, 'ticket_command', { p_action: 'catalog', p_user: null }));
   if (method === 'POST' && path === '/api/auth/request-code')
-    return json(await requestSignIn(env, await body(request)));
+    return json(await requestSignIn(env, await body(request), waitUntil));
   const sponsorMatch = path.match(/^\/api\/sponsors\/([^/]+)(?:\/(checkout|views))?$/);
   if (sponsorMatch) {
     const slug = sponsorSlug(sponsorMatch[1]);
@@ -84,14 +105,18 @@ async function route(request, env) {
       const data = { slug };
       if (url.searchParams.has('attempt')) data.attemptId = uuid(url.searchParams.get('attempt'));
       else if (url.searchParams.get('payment') === 'processing') data.legacyReturn = true;
-      return json(await rpc(env, 'sponsor_command', { p_action: 'public', p_data: data }));
+      return json(
+        sponsorInvoice(await rpc(env, 'sponsor_command', { p_action: 'public', p_data: data })),
+      );
     }
     if (method === 'POST' && sponsorMatch[2] === 'views')
       return json(
-        await rpc(env, 'sponsor_command', {
-          p_action: 'view',
-          p_data: { slug, city: request.cf?.city || '', country: request.cf?.country || '' },
-        }),
+        sponsorInvoice(
+          await rpc(env, 'sponsor_command', {
+            p_action: 'view',
+            p_data: { slug, city: request.cf?.city || '', country: request.cf?.country || '' },
+          }),
+        ),
       );
     if (method === 'POST' && sponsorMatch[2] === 'checkout')
       return json(await sponsorCheckout(env, stripeClient(env), slug, await body(request)));
@@ -111,7 +136,7 @@ async function route(request, env) {
         'This payment attempt ended. Restart payment to try again.',
         'checkout_restart_required',
       );
-    if (['paid', 'refunded', 'needs_review'].includes(order.status))
+    if (order.paid_at || ['paid', 'needs_review'].includes(order.status))
       throw new HttpError(
         409,
         'This purchase is already complete. View your purchases or choose Buy again to make another purchase.',
@@ -127,6 +152,7 @@ async function route(request, env) {
         'This checkout attempt is too old to resume. Restart payment to try again.',
         'checkout_restart_required',
       );
+    checkTicketTotal(order.total_amount, 'checkout_restart_required');
     const stripe = stripeClient(env);
     let discounts;
     if (order.discount_amount > 0) {
@@ -197,13 +223,13 @@ async function route(request, env) {
   if (method === 'POST' && path === '/api/discounts/quote') {
     const input = await body(request);
     const selection = checkoutInput({ ...input, name: 'Quote', requestKey: crypto.randomUUID() });
-    return json(
-      await rpc(env, 'ticket_command', {
-        p_action: 'discount:quote',
-        p_user: null,
-        p_data: { qty: selection.qty, discountCode: discountCode(input.discountCode) },
-      }),
-    );
+    const quote = await rpc(env, 'ticket_command', {
+      p_action: 'discount:quote',
+      p_user: null,
+      p_data: { qty: selection.qty, discountCode: discountCode(input.discountCode) },
+    });
+    checkTicketTotal(quote.total);
+    return json(quote);
   }
   const user = await authenticate(env, request);
   if (path === '/api/me' || path.startsWith('/api/admin/')) await ensureBootstrapAdmin(env, user);
@@ -212,9 +238,15 @@ async function route(request, env) {
   const sponsorCommand = (action, data = {}) =>
     rpc(env, 'sponsor_command', { p_action: action, p_user: user.id, p_data: data });
   if (path === '/api/admin/sponsors') {
-    if (method === 'GET') return json(await sponsorCommand('list'));
+    if (method === 'GET') {
+      const list = await sponsorCommand('list');
+      return json({ ...list, sponsors: list.sponsors.map(sponsorInvoice) });
+    }
     if (method === 'POST')
-      return json(await sponsorCommand('create', sponsorInput(await body(request))), 201);
+      return json(
+        sponsorInvoice(await sponsorCommand('create', sponsorInput(await body(request)))),
+        201,
+      );
   }
   const adminSponsor = path.match(/^\/api\/admin\/sponsors\/([^/]+)(\/views)?$/);
   if (adminSponsor) {
@@ -227,11 +259,16 @@ async function route(request, env) {
       if (method === 'DELETE')
         return json(await sponsorCommand('delete', { id, version: input.version }));
       return json(
-        await sponsorCommand('update', { ...sponsorInput(input), id, version: input.version }),
+        sponsorInvoice(
+          await sponsorCommand('update', { ...sponsorInput(input), id, version: input.version }),
+        ),
       );
     }
   }
-  if (method === 'GET' && path === '/api/me') return json(await command('me'));
+  if (method === 'GET' && path === '/api/me') {
+    const profile = await command('me');
+    return json({ ...profile, orders: profile.orders.map(orderPayment) });
+  }
   if (method === 'GET' && path === '/api/me/tickets')
     return json({ tickets: await command('tickets:list') });
   if (path === '/api/admin/discounts') {
@@ -246,14 +283,19 @@ async function route(request, env) {
       const offset = Number(url.searchParams.get('offset') || 0);
       if (!Number.isSafeInteger(offset) || offset < 0)
         throw new HttpError(400, 'Invalid pagination offset');
-      return json({ uses: await command('discount:uses', { id, offset }) });
+      return json({ uses: (await command('discount:uses', { id, offset })).map(orderPayment) });
     }
     if (!match[2] && method === 'PATCH')
-      return json(await command('discount:update', { ...discountInput(await body(request)), id }));
+      return json(
+        await command('discount:update', {
+          ...discountInput(await body(request), { creating: false }),
+          id,
+        }),
+      );
     if (!match[2] && method === 'DELETE') return json(await command('discount:delete', { id }));
   }
   if (method === 'GET' && (match = path.match(/^\/api\/orders\/([^/]+)$/)))
-    return json(await command('order:get', { id: uuid(match[1]) }));
+    return json(orderPayment(await command('order:get', { id: uuid(match[1]) })));
   if ((match = path.match(/^\/api\/tickets\/([^/]+)\/(attendee|qr|transfers)$/))) {
     const id = uuid(match[1]);
     if (match[2] === 'attendee' && method === 'PATCH')
@@ -302,12 +344,60 @@ async function route(request, env) {
         !['2027-03-17', '2027-03-18'].includes(filter.day))
     )
       throw new HttpError(400, 'Select a valid event day');
+    if (filter.payment && registrationPaymentStatus(filter.payment) !== filter.payment)
+      throw new HttpError(400, 'Invalid payment status');
+    const list = await rpc(env, 'admin_read', {
+      p_user: user.id,
+      p_kind: 'list',
+      p_data: { ...filter, q: text(url.searchParams.get('q') || '', 200), offset },
+    });
+    return json({ ...list, tickets: list.tickets.map(registrationPayment) });
+  }
+  const registration = (action, data) =>
+    rpc(env, 'admin_registration', { p_user: user.id, p_action: action, p_data: data });
+  if (
+    (method === 'POST' && path === '/api/admin/tickets') ||
+    (method === 'PATCH' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)$/)))
+  ) {
+    const data = await body(request);
+    const fields = {
+      name: text(data.name, 200, true),
+      email: email(data.email),
+      type: text(data.type, 40, true),
+      company: text(data.company),
+      role: text(data.role),
+    };
+    if (method === 'POST')
+      return json(
+        await registration('create', { ...fields, requestKey: uuid(data.requestKey) }),
+        201,
+      );
     return json(
-      await rpc(env, 'admin_read', {
-        p_user: user.id,
-        p_kind: 'list',
-        p_data: { ...filter, q: text(url.searchParams.get('q') || '', 200), offset },
+      await registration('edit', {
+        ...fields,
+        id: uuid(match[1]),
+        previousEmail: text(data.previousEmail, 254, true),
+        previousUpdate: text(data.previousUpdate, 50),
       }),
+    );
+  }
+  if (method === 'POST' && path === '/api/admin/tickets/resend') {
+    const data = await body(request);
+    if (!Array.isArray(data.ids) || !data.ids.length || data.ids.length > 100)
+      throw new HttpError(400, 'Select between 1 and 100 tickets.');
+    return json(
+      await registration('resend_selected', {
+        ids: data.ids.map(uuid),
+        requestKey: uuid(data.requestKey),
+      }),
+      202,
+    );
+  }
+  if (method === 'POST' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)\/resend$/))) {
+    const data = await body(request);
+    return json(
+      await registration('resend', { id: uuid(match[1]), requestKey: uuid(data.requestKey) }),
+      202,
     );
   }
   const catalogCommand = (action, data = {}) =>
@@ -324,37 +414,51 @@ async function route(request, env) {
   }
   if ((match = path.match(/^\/api\/admin\/ticket-types\/([^/]+)(?:\/(prices|restore))?$/))) {
     const id = uuid(match[1]);
-    if (!match[2] && method === 'PATCH')
-      return json(await catalogCommand('update', { ...editTicketInput(await body(request)), id }));
+    if (!match[2] && method === 'PATCH') {
+      const input = editTicketInput(await body(request));
+      return json(
+        await editTicketCatalog(
+          lazyCatalogStripe(env),
+          (data) => rpc(env, 'save_ticket_catalog_edit', { p_user: user.id, p_data: data }),
+          id,
+          input,
+          environment(env),
+        ),
+      );
+    }
     if (!match[2] && method === 'DELETE') return json(await catalogCommand('delete', { id }));
     if (match[2] === 'restore' && method === 'POST')
       return json(await catalogCommand('restore', { id }));
     if (match[2] === 'prices' && method === 'POST') {
       const input = priceInput(await body(request));
-      // Instantiate lazily, after the database has checked the administrator role.
-      const lazy = {
-        products: {
-          retrieve: (...a) => stripeClient(env).products.retrieve(...a),
-          create: (...a) => stripeClient(env).products.create(...a),
-          update: (...a) => stripeClient(env).products.update(...a),
-        },
-        prices: { create: (...a) => stripeClient(env).prices.create(...a) },
-      };
-      return json(await applyTicketPrice(lazy, catalogCommand, id, input, environment(env)));
+      const command = (action, data) =>
+        action === 'price:commit'
+          ? rpc(env, 'commit_named_ticket_price', { p_user: user.id, p_data: data })
+          : catalogCommand(action, data);
+      return json(
+        await applyTicketPrice(lazyCatalogStripe(env), command, id, input, environment(env)),
+      );
     }
   }
   if (method === 'GET' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)$/)))
     return json(
-      await rpc(env, 'admin_read', {
-        p_user: user.id,
-        p_kind: 'detail',
-        p_data: { id: uuid(match[1]) },
-      }),
+      registrationPayment(
+        await rpc(env, 'admin_read', {
+          p_user: user.id,
+          p_kind: 'detail',
+          p_data: { id: uuid(match[1]) },
+        }),
+      ),
     );
   if (method === 'POST' && path === '/api/admin/crew-tickets') {
     const data = await body(request);
     return json(
-      await command('crew:create', { email: email(data.email), name: text(data.name, 200, true) }),
+      await rpc(env, 'issue_crew_ticket', {
+        p_user: user.id,
+        p_name: text(data.name, 200, true),
+        p_email: email(data.email),
+        p_request_key: uuid(data.requestKey),
+      }),
       201,
     );
   }
@@ -363,12 +467,11 @@ async function route(request, env) {
   throw new HttpError(404, 'Endpoint not found');
 }
 
-async function webhook(request, env) {
-  const stripe = stripeClient(env);
+async function webhook(request, env, onPaymentConfirmed) {
   const raw = await request.text();
   let event;
   try {
-    event = await stripe.webhooks.constructEventAsync(
+    event = await Stripe.webhooks.constructEventAsync(
       raw,
       request.headers.get('stripe-signature'),
       required(env, 'STRIPE_WEBHOOK_SECRET'),
@@ -376,55 +479,24 @@ async function webhook(request, env) {
   } catch {
     throw new HttpError(400, 'Invalid webhook signature');
   }
-  const handled = [
-    'checkout.session.completed',
-    'checkout.session.async_payment_succeeded',
-    'checkout.session.async_payment_failed',
-    'checkout.session.expired',
-    'charge.refunded',
-  ];
-  if (!handled.includes(event.type)) return json({ received: true });
-  if (event.type === 'charge.refunded') {
-    const charge = event.data.object;
-    // Shared Stripe accounts can contain purchases for unrelated sites.
-    const sessions = await stripe.checkout.sessions.list({
-      payment_intent: charge.payment_intent,
-      limit: 1,
-    });
-    if (!sessions.data[0] || !matchesPayment(env, sessions.data[0], event.livemode))
-      return json({ received: true });
-    // Reconcile current state rather than older refund-event snapshots.
-    const current = await stripe.charges.retrieve(charge.id);
-    if (sessions.data[0].metadata?.type === 'sponsor') {
-      await rpc(env, 'sponsor_command', {
-        p_action: 'refund',
-        p_data: {
-          id: uuid(sessions.data[0].metadata.sponsor_attempt_id),
-          paymentIntent: current.payment_intent,
-          refunded: current.amount_refunded,
-        },
-      });
-      return json({ received: true });
-    }
-    await rpc(env, 'process_stripe_event', {
-      p_data: {
-        eventId: event.id,
-        type: event.type,
-        paymentIntent: current.payment_intent,
-        refunded: current.amount_refunded,
-      },
-    });
+  if (
+    ![
+      'checkout.session.completed',
+      'checkout.session.async_payment_succeeded',
+      'checkout.session.async_payment_failed',
+      'checkout.session.expired',
+    ].includes(event.type)
+  )
+    return json({ received: true });
+  const incoming = event.data.object;
+  if (!matchesPayment(env, incoming, event.livemode)) return json({ received: true });
+  const session = await stripeClient(env).checkout.sessions.retrieve(incoming.id, {
+    expand: ['line_items'],
+  });
+  if (!matchesPayment(env, session, event.livemode)) return json({ received: true });
+  if (session.metadata?.type === 'sponsor') {
+    await sponsorPayment(env, event, session);
   } else {
-    const incoming = event.data.object;
-    if (!matchesPayment(env, incoming, event.livemode)) return json({ received: true });
-    const session = await stripe.checkout.sessions.retrieve(incoming.id, {
-      expand: ['line_items'],
-    });
-    if (!matchesPayment(env, session, event.livemode)) return json({ received: true });
-    if (session.metadata?.type === 'sponsor') {
-      await sponsorPayment(env, event, session);
-      return json({ received: true });
-    }
     if (session.client_reference_id !== session.metadata.order_id)
       throw new HttpError(400, 'Order reference mismatch');
     await rpc(env, 'process_stripe_event', {
@@ -440,5 +512,12 @@ async function webhook(request, env) {
       },
     });
   }
+  if (
+    ['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(
+      event.type,
+    ) &&
+    ['paid', 'no_payment_required'].includes(session.payment_status)
+  )
+    onPaymentConfirmed?.();
   return json({ received: true });
 }

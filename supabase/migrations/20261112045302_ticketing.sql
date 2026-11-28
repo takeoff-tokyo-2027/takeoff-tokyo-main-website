@@ -34,7 +34,7 @@ create unique index one_active_price on public.ticket_prices(ticket_type_id) whe
 create table public.orders (
  id uuid primary key default gen_random_uuid(), event_id uuid not null references public.events,
  buyer_id uuid not null references auth.users, buyer_name text not null, buyer_email text not null,
- status text not null default 'pending' check(status in ('pending','paid','failed','expired','refunded','needs_review')),
+ status text not null default 'pending' check(status in ('pending','paid','failed','expired','needs_review')),
  total_amount bigint not null check(total_amount > 0), currency text not null default 'JPY',
  request_key uuid not null, request_data jsonb not null,
  stripe_session_id text unique, stripe_payment_intent_id text unique, checkout_url text,
@@ -330,35 +330,25 @@ end $$;
 
 create function ticketing_private.process_stripe_event(p_data jsonb) returns jsonb
 language plpgsql security definer set search_path=public,extensions as $$
-declare ord orders; i record; tk tickets; refund_total bigint; state text;
+declare ord orders; i record;
 begin
+ if coalesce(p_data->>'type','') not in (
+  'checkout.session.completed','checkout.session.async_payment_succeeded',
+  'checkout.session.async_payment_failed','checkout.session.expired'
+ ) then raise exception 'Unsupported checkout event'; end if;
  -- Roll back this marker too if any fulfillment operation fails.
  insert into stripe_events(id,type) values(p_data->>'eventId',p_data->>'type') on conflict do nothing;
  if not found then return jsonb_build_object('duplicate',true); end if;
- if p_data->>'type'='charge.refunded' then
-  select * into ord from orders where stripe_payment_intent_id=p_data->>'paymentIntent' for update;
-  if not found then raise exception 'Order not yet fulfilled; retry refund'; end if;
-  refund_total:=(p_data->>'refunded')::bigint;
-  if refund_total>=ord.total_amount then state:='refunded'; else state:='needs_review'; end if;
-  if ord.status='refunded' then return jsonb_build_object('processed',true); end if;
-  update orders set status=state where id=ord.id;
-  for tk in select t.* from tickets t join order_items oi on oi.id=t.order_item_id where oi.order_id=ord.id order by t.id for update of t loop
-   update tickets set status=case when state='refunded' then 'revoked' else 'suspended' end where id=tk.id and status<>'revoked';
-   update ticket_credentials set revoked_at=now() where ticket_id=tk.id and revoked_at is null;
-   update ticket_transfers set status='canceled' where ticket_id=tk.id and status='pending';
-  end loop;
-  return jsonb_build_object('processed',true);
- end if;
  select * into ord from orders where id=(p_data->>'orderId')::uuid for update;
  if not found then raise exception 'Order not found'; end if;
  if ord.stripe_session_id is not null and ord.stripe_session_id<>p_data->>'sessionId' then raise exception 'Session mismatch'; end if;
  if p_data->>'type' in ('checkout.session.expired','checkout.session.async_payment_failed') then
-  update orders set status=case when p_data->>'type'='checkout.session.expired' then 'expired' else 'failed' end where id=ord.id and status='pending';
+  update orders set status=case when p_data->>'type'='checkout.session.expired' then 'expired' else 'failed' end where id=ord.id and status='pending' and paid_at is null;
   return jsonb_build_object('processed',true);
  end if;
- if p_data->>'paymentStatus'<>'paid' then return jsonb_build_object('waiting',true); end if;
- if (p_data->>'amount')::bigint<>ord.total_amount or upper(p_data->>'currency')<>ord.currency then raise exception 'Payment total mismatch'; end if;
- if ord.status in ('paid','refunded','needs_review') then return jsonb_build_object('duplicate',true); end if;
+ if p_data->>'paymentStatus' is distinct from 'paid' then return jsonb_build_object('waiting',true); end if;
+ if (p_data->>'amount')::bigint is distinct from ord.total_amount or upper(p_data->>'currency') is distinct from ord.currency then raise exception 'Payment total mismatch'; end if;
+ if ord.paid_at is not null or ord.status not in ('pending','failed','expired') then return jsonb_build_object('duplicate',true); end if;
  update orders set status='paid',paid_at=now(),stripe_session_id=p_data->>'sessionId',stripe_payment_intent_id=p_data->>'paymentIntent' where id=ord.id;
  for i in select * from order_items where order_id=ord.id loop
   insert into tickets(event_id,ticket_type_id,order_item_id,item_sequence,holder_id,issuance_source)

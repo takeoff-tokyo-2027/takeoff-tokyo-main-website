@@ -5,6 +5,15 @@ returns jsonb language plpgsql security definer set search_path=public as $$
 declare ev uuid; inv sponsor_invoices; attempt sponsor_checkout_attempts; begin
  select id into ev from events where slug='takeoff-tokyo-2027';
  if ev is null then raise exception 'Event not configured'; end if;
+ if coalesce(p_action,'') not in ('list','create','update','delete','views','public','view','checkout','link','payment') then
+  raise exception 'Unknown sponsor operation' using errcode='42501';
+ end if;
+ if p_action='payment' and coalesce(p_data->>'type','') not in (
+  'checkout.session.completed','checkout.session.async_payment_succeeded',
+  'checkout.session.async_payment_failed','checkout.session.expired'
+ ) then
+  raise exception 'Unsupported checkout event';
+ end if;
  if p_action in ('list','create','update','delete','views') then
   if not exists(select 1 from event_staff s join auth.users u on u.id=s.user_id
    where s.event_id=ev and s.user_id=p_user and s.role='admin' and u.email_confirmed_at is not null)
@@ -45,7 +54,7 @@ declare ev uuid; inv sponsor_invoices; attempt sponsor_checkout_attempts; begin
  end if;
  if p_action in ('public','view','checkout') then
   select * into inv from sponsor_invoices where event_id=ev and slug=p_data->>'slug' and deleted_at is null for update;
- elsif p_action in ('payment','refund','link') then
+ elsif p_action in ('payment','link') then
   -- Lock invoice before attempt, matching checkout/admin lock ordering.
   select i.* into inv from sponsor_invoices i join sponsor_checkout_attempts a on a.invoice_id=i.id
    where i.event_id=ev and a.id=(p_data->>'id')::uuid for update of i;
@@ -104,8 +113,8 @@ declare ev uuid; inv sponsor_invoices; attempt sponsor_checkout_attempts; begin
   end if;
   insert into stripe_events(id,type) values(p_data->>'eventId',p_data->>'type') on conflict do nothing;
   if not found then return '{}'::jsonb; end if;
+  if attempt.paid_at is not null or attempt.status not in ('pending','processing','failed','expired') then return '{}'::jsonb; end if;
   update sponsor_checkout_attempts set session_id=p_data->>'sessionId' where id=attempt.id;
-  if attempt.status in ('paid','refunded') then return '{}'::jsonb; end if;
   if p_data->>'paymentStatus'='paid' then
    update sponsor_checkout_attempts set status='paid',paid_at=now(),payment_intent=p_data->>'paymentIntent' where id=attempt.id;
    -- A mismatched earlier collection may have left paid_at null. Never hide its review
@@ -113,36 +122,23 @@ declare ev uuid; inv sponsor_invoices; attempt sponsor_checkout_attempts; begin
    if inv.version<>attempt.version or inv.deleted_at is not null or inv.paid_at is not null
     or inv.status='needs_review' or exists(select 1 from sponsor_checkout_attempts
      where invoice_id=inv.id and id<>attempt.id and status='paid') then
-    update sponsor_invoices set status='needs_review',deleted_at=null where id=inv.id;
+    update sponsor_invoices set status='needs_review',deleted_at=null where id=inv.id and status in ('pending','processing','paid','needs_review');
    else
-    update sponsor_invoices set status='paid',paid_at=now() where id=inv.id;
+    update sponsor_invoices set status='paid',paid_at=now() where id=inv.id and status in ('pending','processing');
    end if;
    insert into email_outbox(dedupe_key,recipient,template,payload) values('sponsor:'||attempt.id,attempt.email,'sponsor',
     jsonb_build_object('sponsorName',attempt.sponsor_name,'name',attempt.name,'amount',attempt.amount,'currency',attempt.currency,'perks',attempt.perks,'slug',inv.slug)) on conflict do nothing;
   elsif p_data->>'type' in ('checkout.session.expired','checkout.session.async_payment_failed') then
    update sponsor_checkout_attempts set status=case when p_data->>'type'='checkout.session.expired' then 'expired' else 'failed' end where id=attempt.id;
-   -- A terminal failure can resolve review after an external refund, but cannot
-   -- clear review while any collected or processing payment remains.
-   if not exists(select 1 from sponsor_checkout_attempts
+   if inv.status='processing' and not exists(select 1 from sponsor_checkout_attempts
     where invoice_id=inv.id and status in ('paid','processing')) then
-    update sponsor_invoices set status=case
-     when exists(select 1 from sponsor_checkout_attempts where invoice_id=inv.id and status='refunded') then 'refunded'
-     when status='processing' then 'pending' else status end where id=inv.id;
+    update sponsor_invoices set status='pending' where id=inv.id;
    end if;
   -- Unpaid completion cannot revive a failed or expired attempt. Verified payment success above still can.
   elsif p_data->>'type'='checkout.session.completed' and attempt.status in ('pending','processing') then
    update sponsor_checkout_attempts set status='processing' where id=attempt.id;
    update sponsor_invoices set status='processing' where id=inv.id and status='pending';
   end if;
-  return '{}'::jsonb;
- end if;
- if p_action='refund' then
-  if attempt.payment_intent is distinct from p_data->>'paymentIntent' then raise exception 'Payment reference mismatch'; end if;
-  if (p_data->>'refunded')::bigint>=attempt.amount then update sponsor_checkout_attempts set status='refunded' where id=attempt.id; end if;
-  -- Partial refunds leave the attempt paid. Keep review visible until every collected
-  -- payment is fully refunded and no other payment is still processing.
-  update sponsor_invoices set status=case when exists(select 1 from sponsor_checkout_attempts
-   where invoice_id=inv.id and status in ('paid','processing')) then 'needs_review' else 'refunded' end where id=inv.id;
   return '{}'::jsonb;
  end if;
  raise exception 'Unknown sponsor operation' using errcode='42501';

@@ -10,6 +10,15 @@ export function emailContent(row, site) {
       action: 'View tickets',
       path: `/account/tickets?order=${encodeURIComponent(row.payload.orderId || '')}`,
     },
+    registration: {
+      subject: 'Your Takeoff Tokyo ticket',
+      message:
+        row.payload.status === 'active'
+          ? 'Your ticket is registered to this email address. Sign in with this address to view it.'
+          : `Your ticket is ${row.payload.status} and cannot be used for admission.`,
+      action: row.payload.status === 'active' ? 'View ticket' : undefined,
+      path: `/account/tickets/${encodeURIComponent(row.payload.ticketId || '')}`,
+    },
     transfer: {
       subject: 'A ticket is waiting for you',
       message: 'A ticket has been shared with you. Sign in with this email to accept it.',
@@ -49,7 +58,7 @@ export function emailContent(row, site) {
   const url = new URL(entry.path, base.origin).href;
   return {
     subject: entry.subject,
-    textContent: `${entry.message}\n\n${entry.action}: ${url}${entry.note ? `\n\n${entry.note}` : ''}\n\nTakeoff Tokyo · March 17–18, 2027`,
+    textContent: `${entry.message}${entry.action ? `\n\n${entry.action}: ${url}` : ''}${entry.note ? `\n\n${entry.note}` : ''}\n\nTakeoff Tokyo · March 17–18, 2027`,
     htmlContent: renderEmail({
       title: entry.subject,
       message: entry.message,
@@ -80,62 +89,74 @@ export async function drainOutbox(env) {
   if (name === 'staging' && !allowed.length)
     throw new Error('Configure STAGING_EMAIL_ALLOWLIST before running staging emails');
   const site = origin(env);
-  const rows = await rpc(env, 'claim_emails');
-  console.info('Ticket email jobs claimed', name, rows.length);
-  await Promise.all(
-    rows.map(async (row) => {
-      let error = null;
-      try {
-        if (name === 'staging' && !allowed.includes(row.recipient.toLowerCase()))
-          throw new Error('Recipient is not in staging allowlist');
-        const content = emailContent(row, site);
-        const response = await fetch(
-          local ? `${env.LOCAL_EMAIL_URL}/api/v1/send` : 'https://api.brevo.com/v3/smtp/email',
-          {
-            method: 'POST',
-            headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
-            body: JSON.stringify(
-              local
-                ? {
-                    From: { Email: 'tickets@takeoff.local', Name: 'Takeoff Tokyo testing' },
-                    To: [{ Email: row.recipient }],
-                    Subject: content.subject,
-                    Text: content.textContent,
-                    HTML: content.htmlContent,
-                  }
-                : {
-                    sender: { email: env.BREVO_SENDER_EMAIL, name: 'Takeoff Tokyo' },
-                    to: [{ email: row.recipient }],
-                    ...content,
-                  },
-            ),
-          },
-        );
-        if (!response.ok) {
-          let reason = '';
-          try {
-            const data = await response.json();
-            // Never persist the raw provider message: it can contain recipient details.
-            if (typeof data?.code === 'string' && /^[a-z_]{1,80}$/.test(data.code))
-              reason = ` (${data.code})`;
-            if (typeof data?.message === 'string') {
-              if (/ip address/i.test(data.message)) reason += ': IP restriction';
-              else if (/key.*not found|invalid.*key/i.test(data.message))
-                reason += ': invalid API key';
-            }
-          } catch {
-            // Gateways may return HTML or an empty body.
-          }
-          throw new Error(`Brevo HTTP ${response.status}${reason}`);
-        }
-        console.info('Ticket email accepted by provider', row.id);
-      } catch (e) {
-        error = e.message;
+  async function deliver(row) {
+    let error = null;
+    try {
+      if (row.template === 'registration') {
+        const current = await rpc(env, 'registration_email_ready', {
+          p_id: row.id,
+          p_lease: row.lease_token,
+        });
+        if (current === false) return;
+        if (current !== true) throw new Error('Unable to verify registration email');
       }
-      await rpc(env, 'finish_email', { p_id: row.id, p_lease: row.lease_token, p_error: error });
-      if (error) console.error('Email delivery retry', row.id, error);
-    }),
-  );
+      if (name === 'staging' && !allowed.includes(row.recipient.toLowerCase()))
+        throw new Error('Recipient is not in staging allowlist');
+      const content = emailContent(row, site);
+      const response = await fetch(
+        local ? `${env.LOCAL_EMAIL_URL}/api/v1/send` : 'https://api.brevo.com/v3/smtp/email',
+        {
+          method: 'POST',
+          headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            local
+              ? {
+                  From: { Email: 'tickets@takeoff.local', Name: 'Takeoff Tokyo testing' },
+                  To: [{ Email: row.recipient }],
+                  Subject: content.subject,
+                  Text: content.textContent,
+                  HTML: content.htmlContent,
+                }
+              : {
+                  sender: { email: env.BREVO_SENDER_EMAIL, name: 'Takeoff Tokyo' },
+                  to: [{ email: row.recipient }],
+                  ...content,
+                },
+          ),
+        },
+      );
+      if (!response.ok) {
+        let reason = '';
+        try {
+          const data = await response.json();
+          // Never persist the raw provider message: it can contain recipient details.
+          if (typeof data?.code === 'string' && /^[a-z_]{1,80}$/.test(data.code))
+            reason = ` (${data.code})`;
+          if (typeof data?.message === 'string') {
+            if (/ip address/i.test(data.message)) reason += ': IP restriction';
+            else if (/key.*not found|invalid.*key/i.test(data.message))
+              reason += ': invalid API key';
+          }
+        } catch {
+          // Gateways may return HTML or an empty body.
+        }
+        throw new Error(`Brevo HTTP ${response.status}${reason}`);
+      }
+      console.info('Ticket email accepted by provider', row.id);
+    } catch (e) {
+      error = e.message;
+    }
+    await rpc(env, 'finish_email', { p_id: row.id, p_lease: row.lease_token, p_error: error });
+    if (error) console.error('Email delivery retry', row.id, error);
+  }
+
+  // claim_emails leases at most 20 jobs. A full batch can have more due behind it.
+  let rows;
+  do {
+    rows = await rpc(env, 'claim_emails');
+    console.info('Ticket email jobs claimed', name, rows.length);
+    await Promise.all(rows.map(deliver));
+  } while (rows.length === 20);
 }
 export default {
   async scheduled(_controller, env, ctx) {

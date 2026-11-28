@@ -2,20 +2,16 @@ import { TakeoffButton } from '@takeoff-tokyo/ui';
 import { type Catalog, money } from '../ticketing/client';
 import '../styles/tickets.css';
 
-const ticketBenefits: Record<string, string[]> = {
-  startup: [
-    'Full event access',
-    'Investor discussions',
-    'Pitch opportunity',
-    'Tailored matchmaking',
+const ticketBenefits = new Map<string, string[]>([
+  [
+    'startup',
+    ['Full event access', 'Investor discussions', 'Pitch opportunity', 'Tailored matchmaking'],
   ],
-  investor: [
-    'Full event access',
-    'Connect with founders',
-    'Meet LPs',
-    'Discover investment opportunities',
+  [
+    'investor',
+    ['Full event access', 'Connect with founders', 'Meet LPs', 'Discover investment opportunities'],
   ],
-};
+]);
 
 interface TicketsSectionProps {
   catalog: Catalog | null;
@@ -69,10 +65,23 @@ export function TicketsSection({
               >
                 <h3 id={`ticket-offer-${code}`}>{label}</h3>
                 <p className="ticket-offer__price">
-                  {ticket ? money(ticket.amount, ticket.currency) : 'Coming soon'}
+                  {ticket ? (
+                    <>
+                      {ticket.amount > 0 && (
+                        <span className="ticket-offer__promotion">
+                          <span className="visually-hidden">Full price </span>
+                          <s>{money(ticket.amount * 2, ticket.currency)}</s> <span>50% off</span>
+                        </span>
+                      )}
+                      <span className="visually-hidden">Current price </span>
+                      <strong>{money(ticket.amount, ticket.currency)}</strong>
+                    </>
+                  ) : (
+                    'Coming soon'
+                  )}
                 </p>
                 <ul>
-                  {(ticketBenefits[code] || ['Full event access']).map((benefit) => (
+                  {(ticketBenefits.get(code) ?? ['Full event access']).map((benefit) => (
                     <li key={benefit}>{benefit}</li>
                   ))}
                 </ul>
