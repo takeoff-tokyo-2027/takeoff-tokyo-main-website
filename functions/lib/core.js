@@ -249,7 +249,14 @@ export function discountCode(value) {
     throw new HttpError(400, 'Use letters, numbers, hyphens or underscores for the discount code');
   return code;
 }
-export function discountInput(data) {
+export function discountInput(data, { creating = true } = {}) {
+  if (
+    creating &&
+    (!Number.isInteger(data.maxUses) || data.maxUses < 1 || data.maxUses > 2147483647)
+  )
+    throw new HttpError(400, 'Maximum uses must be a positive whole number up to 2147483647');
+  if (!creating && data.maxUses !== undefined)
+    throw new HttpError(400, 'Maximum uses is set when the discount is created');
   const percentage = Number(data.percentage);
   if (
     !/^\d{1,3}(?:\.\d{1,2})?$/.test(String(data.percentage)) ||
@@ -271,6 +278,7 @@ export function discountInput(data) {
     throw new HttpError(400, 'Active must be true or false');
   return {
     code: discountCode(data.code),
+    ...(creating && { maxUses: data.maxUses }),
     percentage,
     tickets: [...new Set(data.tickets)],
     active: data.active ?? true,

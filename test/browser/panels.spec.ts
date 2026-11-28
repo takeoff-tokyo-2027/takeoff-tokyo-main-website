@@ -1414,6 +1414,7 @@ test('admin price controls respect bounds and submit the stepped value', async (
 test('admin percentage controls support decimals, empty edits, and presets', async ({ page }) => {
   await setup(page);
   let savedPercentage: number | undefined;
+  let savedMaxUses: number | undefined;
   await page.route('**/api/admin/ticket-types', (route) =>
     route.fulfill({
       json: { ticketTypes: [{ id, code: 'startup', label: 'Startup', deleted_at: null }] },
@@ -1422,6 +1423,7 @@ test('admin percentage controls support decimals, empty edits, and presets', asy
   await page.route('**/api/admin/discounts', (route) => {
     if (route.request().method() === 'POST') {
       savedPercentage = route.request().postDataJSON().percentage;
+      savedMaxUses = route.request().postDataJSON().maxUses;
       return route.fulfill({ json: {} });
     }
     return route.fulfill({ json: { discounts: [] } });
@@ -1444,11 +1446,16 @@ test('admin percentage controls support decimals, empty edits, and presets', asy
   await expect(percentage).toHaveValue('20');
   await modal.getByRole('button', { name: 'Decrease Percentage discount' }).click();
   await expect(percentage).toHaveValue('19.99');
+  const maximum = modal.getByRole('spinbutton', { name: 'Maximum uses' });
+  await expect(maximum).toHaveValue('');
+  await expect(maximum).toHaveAttribute('required', '');
+  await maximum.fill('5');
   await modal.getByLabel('Discount code', { exact: true }).fill('SAVE');
   await modal.getByRole('checkbox', { name: 'Startup' }).check();
   await modal.getByRole('button', { name: 'Create discount', exact: true }).click();
   await expect(modal).toBeHidden();
   expect(savedPercentage).toBe(19.99);
+  expect(savedMaxUses).toBe(5);
 });
 
 for (const type of ['startup', 'investor'])

@@ -286,7 +286,12 @@ async function route(request, env, waitUntil, onPaymentConfirmed) {
       return json({ uses: (await command('discount:uses', { id, offset })).map(orderPayment) });
     }
     if (!match[2] && method === 'PATCH')
-      return json(await command('discount:update', { ...discountInput(await body(request)), id }));
+      return json(
+        await command('discount:update', {
+          ...discountInput(await body(request), { creating: false }),
+          id,
+        }),
+      );
     if (!match[2] && method === 'DELETE') return json(await command('discount:delete', { id }));
   }
   if (method === 'GET' && (match = path.match(/^\/api\/orders\/([^/]+)$/)))

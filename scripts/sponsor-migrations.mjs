@@ -13,6 +13,8 @@ export const websiteMigrations = [
   '20261128090416_sponsor_payment_lifecycle.sql',
   '20261128090417_checkout_only_events.sql',
   '20261128090418_sponsor_checkout_safeguards.sql',
+  '20261128092436_discount_use_limits.sql',
+  '20261128105202_sponsor_payment_status.sql',
 ];
 export function sponsorSQL(staging = false) {
   const schema = staging ? 'staging' : 'public';

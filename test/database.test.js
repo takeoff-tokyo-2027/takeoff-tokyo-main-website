@@ -258,10 +258,25 @@ test(
 
     // Discount CRUD, eligibility, immutable snapshots and payment-only email attribution.
     assert.throws(() =>
-      call('discount:create', buyer, { code: 'NOPE', percentage: 20, tickets: ['startup'] }),
+      call('discount:create', buyer, {
+        code: 'NOPE',
+        maxUses: 1,
+        percentage: 20,
+        tickets: ['startup'],
+      }),
     );
+    for (const maxUses of [undefined, null, 0, -1, 1.5, '2', 2147483648])
+      assert.throws(() =>
+        call('discount:create', admin, {
+          code: 'INVALID',
+          percentage: 10,
+          tickets: ['startup'],
+          maxUses,
+        }),
+      );
     const discount = call('discount:create', admin, {
       code: 'STARTUP20',
+      maxUses: 1,
       percentage: 20,
       tickets: ['startup'],
       active: true,
@@ -276,7 +291,12 @@ test(
       call('discount:quote', buyer, { discountCode: 'STARTUP20', qty: { investor: 1 } }),
     );
     assert.throws(() =>
-      call('discount:create', admin, { code: 'CREW', percentage: 20, tickets: ['crew'] }),
+      call('discount:create', admin, {
+        code: 'CREW',
+        maxUses: 1,
+        percentage: 20,
+        tickets: ['crew'],
+      }),
     );
     const discountedInput = {
       name: 'Buyer',
@@ -284,7 +304,20 @@ test(
       qty: { startup: 2, investor: 1 },
       discountCode: 'STARTUP20',
     };
-    const discounted = call('order:create', buyer, discountedInput);
+    const contender = { ...discountedInput, requestKey: crypto.randomUUID() };
+    const attempts = await Promise.allSettled(
+      [discountedInput, contender].map((data) => parallelSql(command('order:create', buyer, data))),
+    );
+    const winner = attempts.findIndex((attempt) => attempt.status === 'fulfilled');
+    assert.notEqual(winner, -1);
+    assert.match(attempts[1 - winner].reason.message, /reserved by other checkouts/);
+    const discounted = JSON.parse(attempts[winner].value);
+    const retry = [discountedInput, contender][winner];
+    assert.equal(call('order:create', buyer, retry).id, discounted.id);
+    assert.throws(
+      () => call('discount:quote', buyer, discountedInput),
+      /reserved by other checkouts/,
+    );
     assert.equal(discounted.total_amount, 10800);
     assert.equal(discounted.subtotal_amount, 12000);
     assert.equal(call('discount:uses', admin, { id: discount.id }).length, 0);
@@ -295,7 +328,7 @@ test(
       tickets: ['startup'],
       active: true,
     });
-    assert.equal(call('order:create', buyer, discountedInput).total_amount, 10800);
+    assert.equal(call('order:create', buyer, retry).total_amount, 10800);
     const discountPaid = {
       eventId: 'evt_discount',
       type: 'checkout.session.completed',
@@ -307,6 +340,13 @@ test(
       paymentIntent: 'pi_discount',
     };
     sql(`select process_stripe_event(${literal(discountPaid)})`);
+    assert.throws(
+      () => call('discount:quote', buyer, { ...retry, discountCode: 'STARTUP30' }),
+      /reached its use limit/,
+    );
+    const listed = call('discount:list', admin).find((row) => row.id === discount.id);
+    assert.equal(listed.max_uses, 1);
+    assert.equal(listed.usage_count, 1);
     const usage = call('discount:uses', admin, { id: discount.id });
     assert.equal(usage.length, 1);
     assert.equal(usage[0].email, 'buyer@example.com');
@@ -322,6 +362,7 @@ test(
     assert.equal(call('discount:uses', admin, { id: discount.id })[0].status, 'paid');
     const unused = call('discount:create', admin, {
       code: 'UNUSED',
+      maxUses: 1,
       percentage: 10,
       tickets: ['startup', 'investor'],
     });
@@ -334,19 +375,41 @@ test(
       false,
     );
     assert.notEqual(
-      call('discount:create', admin, { code: 'UNUSED', percentage: 15, tickets: ['investor'] }).id,
+      call('discount:create', admin, {
+        code: 'UNUSED',
+        maxUses: 1,
+        percentage: 15,
+        tickets: ['investor'],
+      }).id,
       unused.id,
     );
     const free = call('discount:create', admin, {
       code: 'FREE',
+      maxUses: 1,
       percentage: 100,
       tickets: ['startup'],
     });
-    const freeOrder = call('order:create', buyer, {
+    const freeInput = {
       name: 'Buyer',
       requestKey: crypto.randomUUID(),
       qty: { startup: 1 },
       discountCode: 'FREE',
+    };
+    const abandoned = call('order:create', buyer, freeInput);
+    sql(`update orders set created_at = now() - interval '1 hour' where id = '${abandoned.id}'`);
+    const pending = call('order:create', buyer, { ...freeInput, requestKey: crypto.randomUUID() });
+    const link = (id) =>
+      call('order:link', buyer, { id, sessionId: 'cs_hold', url: 'https://example.test/pay' });
+    assert.throws(() => link(abandoned.id), /reserved by other checkouts/);
+    link(pending.id);
+    sql(`update orders set created_at = now() - interval '1 hour' where id = '${pending.id}'`);
+    assert.throws(() => call('discount:quote', buyer, freeInput), /reserved by other checkouts/);
+    sql(
+      `select process_stripe_event(${literal({ type: 'checkout.session.expired', eventId: 'evt_hold_expired', orderId: pending.id, sessionId: 'cs_hold' })})`,
+    );
+    const freeOrder = call('order:create', buyer, {
+      ...freeInput,
+      requestKey: crypto.randomUUID(),
     });
     assert.equal(freeOrder.total_amount, 0);
     sql(
