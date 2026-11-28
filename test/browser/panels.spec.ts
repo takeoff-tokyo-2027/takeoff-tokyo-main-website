@@ -20,6 +20,7 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
       return route.fulfill({ json: invoices[0] });
     }
     if (route.request().method() === 'DELETE') {
+      expect(route.request().postDataJSON()).toEqual({ version: 2 });
       invoices = [];
       return route.fulfill({ json: {} });
     }
@@ -85,6 +86,7 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await sponsorName.fill('Demo Sponsor Revised');
+  await expect(slug).toHaveAttribute('readonly', '');
   await expect(slug).toHaveValue('demo-sponsor-custom');
   await expect(firstPerk).toHaveValue('Exhibition booth');
   await expect(secondPerk).toHaveValue('Logo placement');
@@ -194,6 +196,44 @@ test('public sponsor links require no sign-in and confirm only server-verified p
   await expect(page.getByText('Amount due', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toHaveCount(0);
 });
+
+for (const outcome of ['paid', 'failed']) {
+  test(`sponsor return stops polling after the attempt is ${outcome}`, async ({ page }) => {
+    await setup(page, null, false);
+    await page.clock.install();
+    let reads = 0;
+    let processing = true;
+    await page.route('**/api/sponsors/demo-sponsor**', async (route) => {
+      if (route.request().method() === 'POST') return route.fulfill({ json: {} });
+      expect(new URL(route.request().url()).searchParams.get('attempt')).toBe(id);
+      reads++;
+      return route.fulfill({
+        json: {
+          name: 'Demo Sponsor',
+          slug: 'demo-sponsor',
+          amount: 500,
+          currency: 'USD',
+          perks: [],
+          status: processing ? 'processing' : outcome === 'paid' ? 'paid' : 'pending',
+          attempt_status: processing ? 'processing' : outcome,
+        },
+      });
+    });
+    await page.goto(`/thanks-demo-sponsor?payment=processing&attempt=${id}`);
+    await expect(page.getByRole('status')).toContainText('Payment is processing');
+    processing = false;
+    await page.clock.fastForward(5001);
+    await expect(page.getByRole('status')).toContainText(
+      outcome === 'paid' ? 'Paid' : 'Payment failed',
+    );
+    await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toHaveCount(
+      outcome === 'failed' ? 1 : 0,
+    );
+    const terminalReads = reads;
+    await page.clock.fastForward(20000);
+    expect(reads).toBe(terminalReads);
+  });
+}
 
 test('check-in staff cannot open sponsor invoices', async ({ page }) => {
   await setup(page, 'checkin');

@@ -80,8 +80,12 @@ async function route(request, env) {
   const sponsorMatch = path.match(/^\/api\/sponsors\/([^/]+)(?:\/(checkout|views))?$/);
   if (sponsorMatch) {
     const slug = sponsorSlug(sponsorMatch[1]);
-    if (method === 'GET' && !sponsorMatch[2])
-      return json(await rpc(env, 'sponsor_command', { p_action: 'public', p_data: { slug } }));
+    if (method === 'GET' && !sponsorMatch[2]) {
+      const data = { slug };
+      if (url.searchParams.has('attempt')) data.attemptId = uuid(url.searchParams.get('attempt'));
+      else if (url.searchParams.get('payment') === 'processing') data.legacyReturn = true;
+      return json(await rpc(env, 'sponsor_command', { p_action: 'public', p_data: data }));
+    }
     if (method === 'POST' && sponsorMatch[2] === 'views')
       return json(
         await rpc(env, 'sponsor_command', {
@@ -216,16 +220,16 @@ async function route(request, env) {
   if (adminSponsor) {
     const id = uuid(adminSponsor[1]);
     if (method === 'GET' && adminSponsor[2]) return json(await sponsorCommand('views', { id }));
-    if (!adminSponsor[2] && method === 'PATCH') {
+    if (!adminSponsor[2] && (method === 'PATCH' || method === 'DELETE')) {
       const input = await body(request);
       if (!Number.isSafeInteger(input.version) || input.version < 1)
         throw new HttpError(400, 'Invoice version required');
+      if (method === 'DELETE')
+        return json(await sponsorCommand('delete', { id, version: input.version }));
       return json(
         await sponsorCommand('update', { ...sponsorInput(input), id, version: input.version }),
       );
     }
-    if (!adminSponsor[2] && method === 'DELETE')
-      return json(await sponsorCommand('delete', { id }));
   }
   if (method === 'GET' && path === '/api/me') return json(await command('me'));
   if (method === 'GET' && path === '/api/me/tickets')

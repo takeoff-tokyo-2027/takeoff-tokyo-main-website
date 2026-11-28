@@ -174,7 +174,13 @@ test(
     sql(sponsorSQL());
     assert.equal(call('public', { slug: 'late' }).amount, 20000);
     assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'refunded');
-    assert.equal(sql('select count(*) from ticketing_private.website_migrations'), '4');
+    assert.equal(
+      sql(
+        `select payload->>'needsReview' from email_outbox where dedupe_key='sponsor:${lateAttempt.id}'`,
+      ),
+      'true',
+    );
+    assert.equal(sql('select count(*) from ticketing_private.website_migrations'), '5');
     assert.throws(() => sql(`set role anon; ${query('public', { slug: 'demo-sponsor' })}`));
 
     // Render the same baseline into staging, then apply the website-only addition twice.
@@ -234,6 +240,91 @@ test(
         );
       }
 
+      await t.test(`${schema}: linked sessions require verified expiry before replacement`, () => {
+        const slug = 'demo-linked-expiry';
+        const inv = invoice(slug);
+        const payer = { ...checkout, slug };
+        const first = command('checkout', payer);
+        assert.equal(command('public', { slug, legacyReturn: true }).attempt_status, 'pending');
+        const sessionId = 'cs_demo_linked';
+        command('link', { id: first.id, sessionId, url: 'https://example.test/session' });
+        expireLocally(first);
+        assert.deepEqual(command('checkout', payer), { verify_session_id: sessionId });
+        command('creation_rejected', { id: first.id });
+        assert.equal(attemptStatus(first.id), 'pending');
+        const second = command('checkout', { ...payer, expiredSessionId: sessionId });
+        assert.notEqual(second.id, first.id);
+        assert.equal(attemptStatus(first.id), 'expired');
+        assert.equal(command('checkout', { ...payer, expiredSessionId: sessionId }).id, second.id);
+        command('creation_rejected', { id: second.id });
+        assert.equal(attemptStatus(second.id), 'failed');
+        assert.equal(command('public', { slug, legacyReturn: true }).attempt_status, null);
+        assert.equal(command('public', { slug, attemptId: second.id }).attempt_status, 'failed');
+        assert.equal(
+          command('public', { slug: 'demo-sponsor', attemptId: second.id }).attempt_status,
+          null,
+        );
+        assert.equal(
+          command('list', {}, admin).sponsors.find((i) => i.id === inv.id).checkout_locked,
+          false,
+        );
+      });
+
+      await t.test(`${schema}: published links, delete versions and minimum amount`, () => {
+        const slug = 'demo-invoice-link';
+        const inv = invoice(slug);
+        const edit = { ...input, id: inv.id, slug, version: inv.version };
+        assert.throws(
+          () => command('update', { ...edit, slug: 'demo-renamed' }, admin),
+          /published invoice link/,
+        );
+        const updated = command('update', { ...edit, amount: 500 }, admin);
+        for (const version of [undefined, inv.version]) {
+          assert.throws(() => command('delete', { id: inv.id, version }, admin), /Invoice changed/);
+        }
+        sql(`update ${schema}.sponsor_invoices set amount=49 where id='${inv.id}'`);
+        assert.throws(
+          () => command('checkout', { ...checkout, slug }),
+          /below the payment minimum/,
+        );
+        assert.equal(
+          sql(
+            `select count(*) from ${schema}.sponsor_checkout_attempts where invoice_id='${inv.id}'`,
+          ),
+          '0',
+        );
+        command('delete', { id: inv.id, version: updated.version }, admin);
+        assert.throws(() => invoice(slug));
+      });
+
+      await t.test(
+        `${schema}: refund before delayed completion remains under review until failure`,
+        () => {
+          const slug = 'demo-refund-first';
+          const inv = invoice(slug);
+          const first = command('checkout', { ...checkout, slug });
+          expireLocally(first);
+          const second = command('checkout', { ...checkout, slug });
+          command('payment', paymentFor(inv, first));
+          command('refund', {
+            id: first.id,
+            paymentIntent: `pi_${first.id}`,
+            refunded: first.amount,
+          });
+          assert.equal(command('public', { slug }).status, 'refunded');
+          command('payment', paymentFor(inv, second, { paymentStatus: 'unpaid' }));
+          assert.equal(command('public', { slug }).status, 'needs_review');
+          command(
+            'payment',
+            paymentFor(inv, second, {
+              paymentStatus: 'unpaid',
+              type: 'checkout.session.async_payment_failed',
+            }),
+          );
+          assert.equal(command('public', { slug }).status, 'refunded');
+        },
+      );
+
       await t.test(`${schema}: checkout locks expose an expiry only while timing out`, () => {
         const slug = 'checkout-countdown';
         const inv = invoice(slug);
@@ -283,7 +374,7 @@ test(
             'payment',
             paymentFor(inv, retry, { type: failure.type, paymentStatus: 'unpaid' }),
           );
-          command('delete', { id: inv.id }, admin);
+          command('delete', { id: inv.id, version: 2 }, admin);
         }
       });
 
@@ -426,6 +517,12 @@ test(
             command('payment', oldPayment);
           }
           assert.equal(command('public', { slug }).status, 'needs_review');
+          assert.equal(
+            sql(
+              `select payload->>'needsReview' from ${schema}.email_outbox where dedupe_key='sponsor:${oldAttempt.id}'`,
+            ),
+            'true',
+          );
           assert.equal(command('public', { slug }).amount, 20000);
           assert.equal(
             sql(

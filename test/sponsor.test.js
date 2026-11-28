@@ -66,7 +66,10 @@ test('checkout rejects a legacy invoice below the minimum before reserving an at
   const calls = [];
   mockFetch(t, async (_url, options) => {
     calls.push(JSON.parse(options.body));
-    return Response.json({ amount: 1, currency: 'JPY', status: 'pending' });
+    return Response.json(
+      { code: 'P0001', message: 'The invoice amount is below the payment minimum.' },
+      { status: 400 },
+    );
   });
   const response = await onRequest({
     request: request('/sponsors/demo-sponsor/checkout', {
@@ -77,13 +80,25 @@ test('checkout rejects a legacy invoice below the minimum before reserving an at
   });
   assert.equal(response.status, 409);
   assert.match((await response.json()).error, /below the payment minimum/);
-  assert.deepEqual(calls, [{ p_action: 'public', p_data: { slug: 'demo-sponsor' } }]);
+  assert.deepEqual(calls, [
+    {
+      p_action: 'checkout',
+      p_data: { slug: 'demo-sponsor', name: 'Payer', email: 'payer@example.test' },
+    },
+  ]);
 });
 test('checkout reports a higher Stripe minimum as an invoice amount error', async (t) => {
   const payer = { name: 'Payer', email: 'payer@example.test' };
-  mockFetch(t, async () =>
-    Response.json({ ...input, amount: 50, id: attemptId, expires_at: '2026-11-28T10:00:00Z' }),
-  );
+  const actions = [];
+  mockFetch(t, async (_url, options) => {
+    actions.push(JSON.parse(options.body));
+    return Response.json({
+      ...input,
+      amount: 50,
+      id: attemptId,
+      expires_at: '2026-11-28T10:00:00Z',
+    });
+  });
   const stripe = {
     checkout: {
       sessions: {
@@ -99,6 +114,16 @@ test('checkout reports a higher Stripe minimum as an invoice amount error', asyn
     status: 409,
     message: /below the payment minimum/,
   });
+  assert.deepEqual(actions[1], { p_action: 'creation_rejected', p_data: { id: attemptId } });
+  actions.length = 0;
+  stripe.checkout.sessions.create = async () => {
+    throw new Error('Network timeout');
+  };
+  await assert.rejects(sponsorCheckout(env, stripe, input.slug, payer), /Network timeout/);
+  assert.deepEqual(
+    actions.map((a) => a.p_action),
+    ['checkout'],
+  );
 });
 test('sponsor checkout uses server snapshot, branding, minor units, idempotency and environment metadata', async (t) => {
   const calls = [];
@@ -139,7 +164,7 @@ test('sponsor checkout uses server snapshot, branding, minor units, idempotency 
           assert.equal(options.idempotencyKey, `sponsor:staging:${attemptId}`);
           assert.equal(
             data.success_url,
-            'https://dev.example/thanks-demo-sponsor?payment=processing',
+            'https://dev.example/thanks-demo-sponsor?payment=processing&attempt=' + attemptId,
           );
           return { id: 'cs_sponsor', url: 'https://checkout.stripe.com/sponsor' };
         },
@@ -154,14 +179,57 @@ test('sponsor checkout uses server snapshot, branding, minor units, idempotency 
   assert.equal(result.url, 'https://checkout.stripe.com/sponsor');
   assert.deepEqual(
     calls.map((c) => c.p_action),
-    ['public', 'checkout', 'link'],
+    ['checkout', 'link'],
   );
-  assert.equal(calls[1].p_data.amount, undefined);
+  assert.equal(calls[0].p_data.amount, undefined);
   attempt.checkout_url = result.url;
   assert.deepEqual(
     await sponsorCheckout(env, {}, 'demo-sponsor', { name: 'Payer', email: attempt.email }),
     result,
   );
+});
+test('replacing a linked checkout requires Stripe to confirm it expired unpaid', async (t) => {
+  const sessionId = 'cs_demo_previous';
+  const payer = { name: 'Payer', email: 'payer@example.test', expiredSessionId: sessionId };
+  const calls = [];
+  mockFetch(t, async (_url, options) => {
+    const { p_action, p_data } = JSON.parse(options.body);
+    assert.equal(p_action, 'checkout');
+    calls.push(p_data);
+    return Response.json(
+      p_data.expiredSessionId
+        ? { checkout_url: 'https://example.test/replacement' }
+        : { verify_session_id: sessionId },
+    );
+  });
+  let previous;
+  const stripe = {
+    checkout: {
+      sessions: {
+        retrieve: async (id) => {
+          assert.equal(id, sessionId);
+          return { id, ...previous };
+        },
+      },
+    },
+  };
+  for (const [status, payment_status] of [
+    ['complete', 'paid'],
+    ['complete', 'unpaid'],
+    ['open', 'unpaid'],
+    ['expired', 'paid'],
+  ]) {
+    previous = { status, payment_status };
+    await assert.rejects(sponsorCheckout(env, stripe, input.slug, payer), { status: 409 });
+  }
+  assert.equal(calls.length, 4);
+  previous = { status: 'expired', payment_status: 'unpaid' };
+  assert.equal(
+    (await sponsorCheckout(env, stripe, input.slug, payer)).url,
+    'https://example.test/replacement',
+  );
+  assert.equal(calls.length, 6);
+  assert.equal(calls[5].expiredSessionId, sessionId);
 });
 test('sponsor admin API requires authentication and delegates role checks to service-only RPC', async (t) => {
   mockFetch(t, async (url, options) => {
@@ -298,6 +366,23 @@ test('sponsor email links to the invoice and omits package perks', () => {
   );
   assert.match(result.htmlContent, /https:\/\/dev.example\/thanks-demo-sponsor/);
   assert.doesNotMatch(result.htmlContent, /Super Office Hours/);
+});
+test('review receipts acknowledge payment without confirming a package', () => {
+  const receipt = emailContent(
+    {
+      template: 'sponsor',
+      payload: {
+        needsReview: true,
+        sponsorName: 'Demo Sponsor',
+        amount: 500,
+        currency: 'USD',
+      },
+    },
+    env.SITE_URL,
+  );
+  assert.doesNotMatch(receipt.subject + receipt.textContent + receipt.htmlContent, /confirmed/i);
+  assert.match(receipt.textContent, /review the payment/);
+  assert.match(receipt.textContent, /\$5\.00/);
 });
 test('staging sponsor migration maps every table and function to staging schemas', () => {
   const sql = sponsorSQL(true);

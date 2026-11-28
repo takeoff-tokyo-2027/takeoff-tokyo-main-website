@@ -289,6 +289,7 @@ export function SponsorInvoices() {
               maxLength={80}
               placeholder="demo-sponsor"
               value={slug}
+              readOnly={!!editing}
               onChange={(e) => setCustomSlug(e.target.value)}
             />
           </label>
@@ -384,7 +385,9 @@ export function SponsorInvoices() {
           disabled={busy}
           onClick={() =>
             void run(async () => {
-              await api(`/admin/sponsors/${deleting!.id}`, 'DELETE');
+              await api(`/admin/sponsors/${deleting!.id}`, 'DELETE', {
+                version: deleting!.version,
+              });
               setDeleting(null);
               await load();
             })
