@@ -12,7 +12,8 @@ crons = ["* * * * *"]
 directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api", "/api/*"]
+# Run the production origin redirect before the SPA serves a page.
+run_worker_first = ["/*", "!/assets/*", "!/images/*"]
 
 [vars]
 APP_ENV = "production"
