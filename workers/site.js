@@ -4,7 +4,8 @@ import { drainOutbox } from './email-outbox.js';
 function queuesEmail(method, path) {
   return (
     method === 'POST' &&
-    (path === '/api/admin/crew-tickets' ||
+    (path === '/api/admin/tickets/resend' ||
+      /^\/api\/admin\/tickets\/[^/]+\/resend$/.test(path) ||
       /^\/api\/tickets\/[^/]+\/transfers$/.test(path) ||
       /^\/api\/transfers\/[^/]+\/accept$/.test(path))
   );

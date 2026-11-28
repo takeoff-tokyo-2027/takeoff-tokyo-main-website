@@ -409,7 +409,18 @@ input:focus-visible {
   .registration-table td[data-label='Email'] {
     grid-column: 1 / -1;
   }
+  .registration-table .registration-selector {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+  .registration-table .registration-selector::before {
+    display: none;
+  }
   .registration-table td[data-label='Attendee'] {
+    grid-row: 1;
+    align-self: center;
+    margin-left: var(--site-control-height);
     font-size: var(--site-font-size-body);
   }
   .registration-table td[data-label='Email'] {

@@ -31,7 +31,8 @@ export const App: React.FC = () => {
             Takeoff Tokyo
           </h1>
           <p className="event-date">
-            Coolest Startup Event in Asia</br>
+            Coolest Startup Event in Asia
+            <br />
             March 17–18, 2027
           </p>
           <div className="ticket-hero-actions">

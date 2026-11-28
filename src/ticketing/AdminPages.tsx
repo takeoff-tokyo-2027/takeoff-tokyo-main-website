@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  TakeoffBadge,
-  TakeoffButton,
-  TakeoffCard,
-  TakeoffInput,
-  useTakeoffToast,
-} from '@takeoff-tokyo/ui';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { TakeoffButton, TakeoffCard, TakeoffInput, useTakeoffToast } from '@takeoff-tokyo/ui';
 import { api } from './client';
+import { RegistrationTable, type RegistrationRow } from './RegistrationTable';
+import { AdminRegistrationActions } from './AdminRegistrationActions';
 import { AccessibleModal } from './AccessibleModal';
 import { DiscountManager } from './DiscountManager';
 import { TicketCatalogManager, type AdminTicketType } from './TicketCatalogManager';
 import { Scanner } from './Scanner';
-import { paymentStatusLabel, ticketStatusLabel } from './display';
+import {
+  admissionLabel,
+  type AdmissionDetails,
+  paymentStatusLabel,
+  ticketStatusLabel,
+} from './display';
 import { SponsorInvoices } from './SponsorInvoices';
 const paymentFilters = ['paid', 'needs_review', 'not_applicable'];
 
@@ -34,22 +35,14 @@ function purchaseFields(purchase: Record<string, unknown>) {
     );
 }
 
-interface Registration {
-  id: string;
-  full_name: string | null;
-  email: string;
-  code: string;
-  status: string;
-  payment_status: string;
-  created_at: string;
+interface Registration extends RegistrationRow {
   attendee?: Record<string, unknown>;
   startup?: Record<string, unknown>;
   investor?: Record<string, unknown>;
   purchase?: Record<string, unknown>;
-  checkins?: { day: string; checked_in_at: string }[];
+  checkins?: (AdmissionDetails & { day: string; checked_in_at: string })[];
 }
 export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
-  const navigate = useNavigate();
   const { showToast } = useTakeoffToast();
   const { pathname, search, state } = useLocation();
   const [query, setQuery] = useSearchParams();
@@ -87,16 +80,33 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
     if (crew) filters.set('type', 'crew');
     if (!paymentFilters.includes(filters.get('payment') || '')) filters.delete('payment');
     const path = id ? `/admin/tickets/${id}` : `/admin/tickets?${filters}`;
-    void api(path)
-      .then((result) => {
-        if (canceled) return;
-        if (id) setDetail(result as Registration);
-        else setData(result as { tickets: Registration[]; hasMore: boolean });
-      })
-      .catch((e) => {
-        if (!canceled) setError(e.message);
-      });
+    let timer: ReturnType<typeof setTimeout>;
+    let pollDelay = 2000;
+    async function refresh() {
+      try {
+        let pending: boolean;
+        if (id) {
+          const ticket = await api<Registration>(path);
+          if (canceled) return;
+          setDetail(ticket);
+          pending = !!ticket.delivery_pending;
+        } else {
+          const result = await api<{ tickets: Registration[]; hasMore: boolean }>(path);
+          if (canceled) return;
+          setData(result);
+          pending = result.tickets.some((ticket) => ticket.delivery_pending);
+        }
+        if (pending) {
+          timer = setTimeout(refresh, pollDelay);
+          pollDelay = Math.min(30000, pollDelay * 2);
+        }
+      } catch (e) {
+        if (!canceled) setError((e as Error).message);
+      }
+    }
+    void refresh();
     return () => {
+      clearTimeout(timer);
       canceled = true;
     };
   }, [pathname, search, searchTerm, revision, role]);
@@ -104,8 +114,8 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
     if (role === 'admin' && !prices && !sponsors)
       void api<{ ticketTypes: AdminTicketType[] }>('/admin/ticket-types')
         .then((r) => setTypes(r.ticketTypes || []))
-        .catch(() => {});
-  }, [role, prices, sponsors]);
+        .catch((e) => setError(e.message));
+  }, [role, prices, sponsors, revision]);
   async function run(fn: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -133,6 +143,9 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
     <section className="ticket-form">
       <div className="page-heading">
         <h1>{crew ? 'Crew' : 'Registrations'}</h1>
+        {!crew && !id && (
+          <AdminRegistrationActions types={types} onSaved={() => setRevision((v) => v + 1)} />
+        )}
         {crew && !id && (
           <TakeoffButton variant="cyan" onClick={() => setCrewRequestKey(crypto.randomUUID())}>
             Issue Crew ticket
@@ -164,6 +177,12 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
                     {detail.code} · {ticketStatusLabel(detail.status)} ·{' '}
                     {paymentStatusLabel(detail.payment_status)}
                   </p>
+                  <AdminRegistrationActions
+                    key={detail.id}
+                    ticket={detail}
+                    types={types}
+                    onSaved={() => setRevision((v) => v + 1)}
+                  />
                   <details className="record-reference">
                     <summary>Ticket reference</summary>
                     <code>{detail.id}</code>
@@ -211,6 +230,8 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
                       <p key={c.day}>
                         {c.day} ·{' '}
                         {new Date(c.checked_in_at).toLocaleString('en', { timeZone: 'Asia/Tokyo' })}
+                        <br />
+                        {admissionLabel(c)}
                       </p>
                     ))
                   ) : (
@@ -281,8 +302,10 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
                   Ticket status
                   <select name="status" defaultValue={query.get('status') || ''}>
                     <option value="">All</option>
-                    {['active', 'suspended', 'revoked'].map((v) => (
-                      <option key={v}>{v}</option>
+                    {['not_sent', 'active', 'suspended', 'revoked'].map((v) => (
+                      <option key={v} value={v}>
+                        {ticketStatusLabel(v)}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -320,55 +343,14 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
           ) : (
             data && (
               <>
-                <div className="registration-table">
-                  <table>
-                    <thead>
-                      <tr>
-                        {['Attendee', 'Email', 'Type', 'Status', 'Payment', 'Created', ''].map(
-                          (s, i) => (
-                            <th scope="col" key={i}>
-                              {s || <span className="visually-hidden">Actions</span>}
-                            </th>
-                          ),
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.tickets.map((t) => (
-                        <tr key={t.id}>
-                          <td data-label="Attendee">{t.full_name || 'Details incomplete'}</td>
-                          <td data-label="Email">{t.email}</td>
-                          <td data-label="Type">
-                            <TakeoffBadge
-                              variant={
-                                t.code === 'startup'
-                                  ? 'cyan'
-                                  : t.code === 'investor'
-                                    ? 'pink'
-                                    : 'neutral'
-                              }
-                            >
-                              {t.code}
-                            </TakeoffBadge>
-                          </td>
-                          <td data-label="Status">{ticketStatusLabel(t.status)}</td>
-                          <td data-label="Payment">{paymentStatusLabel(t.payment_status)}</td>
-                          <td data-label="Created">
-                            {new Date(t.created_at).toLocaleDateString()}
-                          </td>
-                          <td>
-                            <Link
-                              to={`${base}/${t.id}${search}`}
-                              state={{ registrationSearch: searchTerm }}
-                            >
-                              View
-                            </Link>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <RegistrationTable
+                  key={JSON.stringify([pathname, search, searchTerm])}
+                  tickets={data.tickets}
+                  onQueued={() => setRevision((v) => v + 1)}
+                  base={base}
+                  search={search}
+                  searchTerm={searchTerm}
+                />
                 {!data.tickets.length && <p>No registrations match these filters.</p>}
                 <div className="ticket-actions table-pagination">
                   <TakeoffButton
@@ -416,14 +398,13 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
             void run(async () => {
-              const created = await api<{ id: string }>('/admin/crew-tickets', 'POST', {
+              await api('/admin/crew-tickets', 'POST', {
                 requestKey: crewRequestKey,
                 name: f.get('name'),
                 email: f.get('email'),
               });
               setCrewRequestKey(null);
               showToast({ message: 'Crew ticket issued', type: 'success' });
-              navigate(`/admin/crew/${created.id}`);
             });
           }}
         >

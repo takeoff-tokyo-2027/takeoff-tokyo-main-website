@@ -343,39 +343,33 @@ test(
         assert.throws(() => invoice(slug));
       });
 
-      await t.test(
-        `${schema}: concurrent Crew retries issue one ticket and one email`,
-        async () => {
-          const key = crypto.randomUUID();
-          const issue = (issuer = admin, name = 'Test Crew', requestKey = key) =>
-            `select ${schema}.issue_crew_ticket('${issuer}','${name}','buyer@example.test','${requestKey}')`;
-          assert.throws(() => sql(issue(buyer)), /Admin required/);
-          assert.throws(() => sql(`set role authenticated; ${issue()}`), /permission denied/);
-          const results = await Promise.all(
-            [1, 2].map(async () => {
-              const result = await execute(executable, [...args, '-c', issue()], {
-                timeout: 15000,
-              });
-              return JSON.parse(result.stdout);
-            }),
-          );
-          assert.equal(results[0].id, results[1].id);
-          assert.equal(JSON.parse(sql(issue())).id, results[0].id);
-          assert.throws(() => sql(issue(admin, 'Different Crew')), /different request/);
-          assert.equal(
-            sql(`select count(*) from ${schema}.tickets where issuance_source='crew'`),
-            '1',
-          );
-          assert.equal(
-            sql(`select count(*) from ${schema}.email_outbox where template='crew'`),
-            '1',
-          );
-          assert.notEqual(
-            JSON.parse(sql(issue(admin, 'Test Crew', crypto.randomUUID()))).id,
-            results[0].id,
-          );
-        },
-      );
+      await t.test(`${schema}: concurrent Crew retries save one ticket without email`, async () => {
+        const key = crypto.randomUUID();
+        const issue = (issuer = admin, name = 'Test Crew', requestKey = key) =>
+          `select ${schema}.issue_crew_ticket('${issuer}','${name}','buyer@example.test','${requestKey}')`;
+        assert.throws(() => sql(issue(buyer)), /Admin required/);
+        assert.throws(() => sql(`set role authenticated; ${issue()}`), /permission denied/);
+        const results = await Promise.all(
+          [1, 2].map(async () => {
+            const result = await execute(executable, [...args, '-c', issue()], {
+              timeout: 15000,
+            });
+            return JSON.parse(result.stdout);
+          }),
+        );
+        assert.equal(results[0].id, results[1].id);
+        assert.equal(JSON.parse(sql(issue())).id, results[0].id);
+        assert.throws(() => sql(issue(admin, 'Different Crew')), /different request/);
+        assert.equal(
+          sql(`select count(*) from ${schema}.tickets where issuance_source='crew'`),
+          '1',
+        );
+        assert.equal(sql(`select count(*) from ${schema}.email_outbox where template='crew'`), '0');
+        assert.notEqual(
+          JSON.parse(sql(issue(admin, 'Test Crew', crypto.randomUUID()))).id,
+          results[0].id,
+        );
+      });
 
       await t.test(`${schema}: checkout locks expose an expiry only while timing out`, () => {
         const slug = 'checkout-countdown';

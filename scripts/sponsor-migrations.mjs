@@ -15,6 +15,10 @@ export const websiteMigrations = [
   '20261128090418_sponsor_checkout_safeguards.sql',
   '20261128092436_discount_use_limits.sql',
   '20261128105202_sponsor_payment_status.sql',
+  '20261128171712_admin_registrations.sql',
+  '20261128174355_manual_ticket_email_delivery.sql',
+  '20261128175325_registration_delivery_and_admission_history.sql',
+  '20261128180029_manual_ticket_delivery_status.sql',
 ];
 export function sponsorSQL(staging = false) {
   const schema = staging ? 'staging' : 'public';

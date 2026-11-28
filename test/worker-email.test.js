@@ -191,3 +191,115 @@ test('provider failures preserve payment acknowledgement and record an outbox re
   await Promise.all(ctx.tasks);
   assert.equal(retry, true);
 });
+
+test('admin resend delivers the ticket link to the registered recipient', async (t) => {
+  const ctx = context();
+  const ticketId = crypto.randomUUID();
+  const requestKey = crypto.randomUUID();
+  const actor = crypto.randomUUID();
+  const recipient = 'registered@example.test';
+  let delivered = false;
+  mockFetch(t, async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/v1/user')
+      return Response.json({ id: actor, email_confirmed_at: '2026-11-01' });
+    if (path.endsWith('/admin_registration')) {
+      assert.deepEqual(JSON.parse(options.body), {
+        p_user: actor,
+        p_action: 'resend',
+        p_data: { id: ticketId, requestKey },
+      });
+      return Response.json({ queued: true, email: recipient });
+    }
+    if (path.endsWith('/claim_emails'))
+      return Response.json([
+        { ...row, recipient, template: 'registration', payload: { ticketId, status: 'active' } },
+      ]);
+    if (path.endsWith('/registration_email_ready')) {
+      assert.deepEqual(JSON.parse(options.body), { p_id: row.id, p_lease: row.lease_token });
+      return Response.json(true);
+    }
+    if (path === '/v3/smtp/email') {
+      const content = JSON.parse(options.body);
+      assert.equal(content.to[0].email, recipient);
+      assert.ok(content.textContent.includes(`${env.SITE_URL}/account/tickets/${ticketId}`));
+      assert.ok(content.htmlContent.includes(`href="${env.SITE_URL}/account/tickets/${ticketId}"`));
+      delivered = true;
+      return Response.json({ messageId: 'accepted' });
+    }
+    assert.ok(path.endsWith('/finish_email'));
+    assert.equal(JSON.parse(options.body).p_error, null);
+    return new Response(null, { status: 204 });
+  });
+  const response = await worker.fetch(
+    new Request(`${env.SITE_URL}/api/admin/tickets/${ticketId}/resend`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test' },
+      body: JSON.stringify({ requestKey, email: 'other@example.test' }),
+    }),
+    env,
+    ctx,
+  );
+  assert.equal(response.status, 202);
+  await Promise.all(ctx.tasks);
+  assert.ok(delivered);
+});
+
+test('a single Preview bulk resend drains subsequent batches and skips obsolete registrations', async (t) => {
+  const ctx = context();
+  const ids = Array.from({ length: 21 }, () => crypto.randomUUID());
+  const recipient = 'demo-attendee@example.test';
+  const preview = {
+    ...env,
+    APP_ENV: 'staging',
+    SUPABASE_DB_SCHEMA: 'staging',
+    STAGING_EMAIL_ALLOWLIST: recipient,
+  };
+  const pending = ids.map((id) => ({
+    id,
+    lease_token: crypto.randomUUID(),
+    recipient,
+    template: 'registration',
+    payload: { ticketId: id, status: 'active' },
+  }));
+  const stale = ids[5];
+  const delivered = new Set();
+  const finished = [];
+  let claims = 0;
+  mockFetch(t, async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/v1/user')
+      return Response.json({ id: crypto.randomUUID(), email_confirmed_at: '2026-11-01' });
+    if (path.endsWith('/admin_registration')) return Response.json({ queued: ids.length });
+    if (path.endsWith('/claim_emails')) {
+      claims++;
+      return Response.json(pending.splice(0, 20));
+    }
+    const data = JSON.parse(options.body);
+    if (path.endsWith('/registration_email_ready')) return Response.json(data.p_id !== stale);
+    if (path.endsWith('/finish_email')) {
+      assert.equal(data.p_error, null);
+      finished.push(data.p_id);
+      return new Response(null, { status: 204 });
+    }
+    assert.equal(path, '/v3/smtp/email');
+    const id = ids.find((id) => data.textContent.includes(id));
+    assert.ok(id && id !== stale && !delivered.has(id));
+    delivered.add(id);
+    return Response.json({ messageId: 'accepted' });
+  });
+  const response = await worker.fetch(
+    new Request(env.SITE_URL + '/api/admin/tickets/resend', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test' },
+      body: JSON.stringify({ ids, requestKey: crypto.randomUUID() }),
+    }),
+    preview,
+    ctx,
+  );
+  assert.equal(response.status, 202);
+  await Promise.all(ctx.tasks);
+  assert.equal(claims, 2);
+  assert.deepEqual(delivered, new Set(ids.filter((id) => id !== stale)));
+  assert.deepEqual(new Set(finished), delivered);
+});

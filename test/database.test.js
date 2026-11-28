@@ -451,5 +451,257 @@ test(
     assert.equal(sql(`select status from email_outbox where id='${job.id}'`), 'sending');
     sql(`select finish_email('${job.id}','${job.lease_token}',null)`);
     assert.equal(sql(`select status from email_outbox where id='${job.id}'`), 'sent');
+    await t.test(
+      'manual registrations, email claims, independent edits and resend retries',
+      async () => {
+        const registration = (action, data, actor = admin) =>
+          `select admin_registration('${actor}','${action}',${literal(data)})`;
+        const read = (id) =>
+          JSON.parse(sql(`select admin_read('${admin}','detail',${literal({ id })})`));
+        const input = {
+          name: 'Demo Attendee',
+          email: 'attendee@example.test',
+          type: 'startup',
+          requestKey: crypto.randomUUID(),
+        };
+        assert.throws(() => sql(registration('create', input, buyer)), /Admin required/);
+        assert.throws(
+          () => sql(`set role authenticated; ${registration('create', input)}`),
+          /permission denied/,
+        );
+        const [first, retry] = await Promise.all(
+          [1, 2].map(() => parallelSql(registration('create', input))),
+        );
+        assert.equal(first, retry);
+        const { id } = JSON.parse(first);
+        assert.equal(
+          sql(`select count(*) from email_outbox where payload->>'ticketId'='${id}'`),
+          '0',
+        );
+        const row = read(id);
+        assert.equal(row.email, input.email);
+        assert.equal(row.payment_status, 'not_applicable');
+        assert.equal(sql(`select request_sign_in('${input.email}','tickets')`), 't');
+        assert.throws(() => sql(registration('create', { ...input, type: 'crew' })), /Request key/);
+        const newUser = crypto.randomUUID();
+        sql(`insert into auth.users values ('${newUser}','${input.email}',now())`);
+        assert.equal(call('tickets:list', newUser)[0].id, id);
+        const oldCredential = call('qr', newUser, { id }).credentialId;
+        const edit = {
+          id,
+          name: 'Demo Holder',
+          email: 'recipient@example.com',
+          type: 'investor',
+          company: 'Example Company',
+          role: 'Guest',
+          previousEmail: row.email,
+          previousUpdate: row.attendee.updated_at,
+        };
+        assert.throws(() => sql(registration('edit', edit, recipient)), /Admin required/);
+        sql(registration('edit', edit));
+        assert.throws(() => sql(registration('edit', edit)), /Registration has changed/);
+        assert.equal(read(id).attendee.company, 'Example Company');
+        assert.equal(read(id).code, 'investor');
+        assert.equal(sql(`select request_sign_in('${input.email}','tickets')`), 'f');
+        assert.equal(
+          sql(`select revoked_at is not null from ticket_credentials where id='${oldCredential}'`),
+          't',
+        );
+        assert.ok(call('tickets:list', recipient).some((t) => t.id === id));
+        const resend = { id, requestKey: crypto.randomUUID(), email: 'ignored@example.test' };
+        assert.throws(() => sql(registration('resend', resend, recipient)), /Admin required/);
+        for (const data of [resend, resend, { ...resend, requestKey: crypto.randomUUID() }])
+          assert.equal(JSON.parse(sql(registration('resend', data))).email, edit.email);
+        assert.equal(
+          sql(
+            `select count(*) from email_outbox where payload->>'ticketId'='${id}' and recipient='${edit.email}'`,
+          ),
+          '2',
+        );
+
+        const batch = { ids: [id, scanTicket.id, id], requestKey: crypto.randomUUID() };
+        const jobsFor = (key) =>
+          sql(`select count(*) from email_outbox where dedupe_key like '%:${key}'`);
+        assert.throws(() => sql(registration('resend_selected', batch, buyer)), /Admin required/);
+        for (const ids of [[], Array(101).fill(id), [id, crypto.randomUUID()]]) {
+          assert.throws(() => sql(registration('resend_selected', { ...batch, ids })));
+          assert.equal(jobsFor(batch.requestKey), '0');
+        }
+        for (const ids of [batch.ids, [...batch.ids].reverse()]) {
+          assert.equal(
+            JSON.parse(sql(registration('resend_selected', { ...batch, ids }))).queued,
+            2,
+          );
+        }
+        assert.equal(jobsFor(batch.requestKey), '2');
+        for (const [ticketId, address] of [
+          [id, edit.email],
+          [scanTicket.id, 'buyer@example.com'],
+        ]) {
+          assert.equal(
+            sql(
+              `select recipient from email_outbox where dedupe_key='registration:${ticketId}:${batch.requestKey}'`,
+            ),
+            address,
+          );
+        }
+        for (const [ticketId, address] of [
+          [ticket.id, 'recipient@example.com'], // Transferred purchase
+          [crew.id, 'recipient@example.com'],
+          [scanTicket.id, 'buyer@example.com'], // Revoked after check-in
+        ]) {
+          const result = JSON.parse(
+            sql(registration('resend', { id: ticketId, requestKey: crypto.randomUUID() })),
+          );
+          assert.equal(result.email, address);
+        }
+
+        const before = read(scanTicket.id);
+        sql(
+          registration('edit', {
+            ...edit,
+            id: scanTicket.id,
+            type: 'startup',
+            previousEmail: before.email,
+            previousUpdate: before.attendee.updated_at,
+          }),
+        );
+        const after = read(scanTicket.id);
+        assert.equal(after.code, 'startup');
+        assert.equal(after.email, edit.email);
+        assert.equal(after.checkins.length, 2);
+        for (const scan of after.checkins) {
+          const { name, email, type } = scan;
+          assert.deepEqual(
+            { name, email, type },
+            { name: 'Investor', email: 'buyer@example.com', type: 'investor' },
+          );
+          const filters = { day: scan.day, checkin: 'yes', type, q: name };
+          const list = JSON.parse(sql(`select admin_read('${admin}','list',${literal(filters)})`));
+          const matched = list.tickets.find((t) => t.id === scanTicket.id);
+          assert.deepEqual(matched.admission, { name, email, type });
+          assert.equal(matched.email, edit.email);
+        }
+
+        // Both jobs were queued and leased before their registrations changed.
+        const leased = JSON.parse(sql('select jsonb_agg(to_jsonb(x)) from claim_emails() x'));
+        const jobFor = (ticketId) =>
+          leased.find((job) => job.dedupe_key === `registration:${ticketId}:${batch.requestKey}`);
+        const ready = (job, lease = job.lease_token) =>
+          sql(`select registration_email_ready('${job.id}','${lease}')`);
+        const active = jobFor(id);
+        assert.equal(ready(active, crypto.randomUUID()), 'f');
+        assert.equal(ready(active), 't');
+        call('ticket:revoke', admin, { id });
+        for (const job of [active, jobFor(scanTicket.id)]) {
+          assert.equal(ready(job), 'f');
+          sql(`select finish_email('${job.id}','${job.lease_token}',null)`);
+          assert.equal(sql(`select status from email_outbox where id='${job.id}'`), 'suppressed');
+        }
+        const guestEmail = 'demo-buyer@example.test';
+        const purchase = call('order:create', null, {
+          name: 'Demo Buyer',
+          email: guestEmail,
+          qty: { startup: 2 },
+          requestKey: crypto.randomUUID(),
+        });
+        sql(
+          `select process_stripe_event(${literal({ ...paid, eventId: 'evt_demo_guest', sessionId: 'cs_demo_guest', paymentIntent: 'pi_demo_guest', amount: purchase.total_amount, orderId: purchase.id })})`,
+        );
+        const guestTickets = sql(
+          `select t.id from tickets t join order_items i on i.id=t.order_item_id where i.order_id='${purchase.id}' order by t.id`,
+        ).split('\n');
+        const guest = read(guestTickets[0]);
+        assert.equal(
+          JSON.parse(sql(registration('resend', { id: guest.id, requestKey: crypto.randomUUID() })))
+            .email,
+          guestEmail,
+        );
+        sql(
+          registration('edit', {
+            ...edit,
+            id: guest.id,
+            type: guest.code,
+            previousEmail: guestEmail,
+            previousUpdate: null,
+          }),
+        );
+        const guestUser = crypto.randomUUID();
+        sql(`insert into auth.users values ('${guestUser}','${guestEmail}',now())`);
+        assert.deepEqual(
+          call('tickets:list', guestUser).map((t) => t.id),
+          [guestTickets[1]],
+        );
+        assert.ok(call('tickets:list', recipient).some((t) => t.id === guest.id));
+        assert.equal(read(guest.id).purchase.buyer_email, guestEmail);
+      },
+    );
+
+    await t.test(
+      'manual registration status follows successful ticket email delivery to the current recipient',
+      () => {
+        const read = (id) =>
+          JSON.parse(sql(`select admin_read('${admin}','detail',${literal({ id })})`));
+        const command = (action, data) =>
+          JSON.parse(sql(`select admin_registration('${admin}','${action}',${literal(data)})`));
+        const input = {
+          name: 'Demo Status Attendee',
+          email: 'demo-status@example.test',
+          type: 'startup',
+          requestKey: crypto.randomUUID(),
+        };
+        const { id } = command('create', input);
+        const listFor = (status) =>
+          JSON.parse(
+            sql(`select admin_read('${admin}','list',${literal({ status, q: input.email })})`),
+          ).tickets.map((t) => t.id);
+        assert.equal(read(id).status, 'not_sent');
+        assert.equal(read(id).delivery_pending, false);
+        assert.deepEqual(listFor('not_sent'), [id]);
+        assert.deepEqual(listFor('active'), []);
+        assert.equal(read(ticket.id).status, 'active'); // Purchased, with no registration resend.
+        const crewId = JSON.parse(
+          sql(
+            `select issue_crew_ticket('${admin}','Demo Crew','recipient@example.com','${crypto.randomUUID()}')`,
+          ),
+        ).id;
+        assert.equal(read(crewId).status, 'not_sent');
+
+        command('resend_selected', { ids: [id, crewId], requestKey: crypto.randomUUID() });
+        assert.equal(read(id).status, 'not_sent');
+        assert.equal(read(id).delivery_pending, true);
+        const leased = JSON.parse(sql('select jsonb_agg(to_jsonb(x)) from claim_emails() x'));
+        const job = leased.find((m) => m.payload.ticketId === id);
+        const crewJob = leased.find((m) => m.payload.ticketId === crewId);
+        sql(`select finish_email('${crewJob.id}','${crewJob.lease_token}',null)`);
+        assert.equal(read(crewId).status, 'active');
+        sql(`select finish_email('${job.id}','${job.lease_token}','provider error')`);
+        assert.equal(read(id).status, 'not_sent');
+        sql(`update email_outbox set available_at=now() where id='${job.id}'`);
+        const retry = JSON.parse(
+          sql(`select to_jsonb(x) from claim_emails() x where id='${job.id}'`),
+        );
+        sql(`select finish_email('${job.id}','${job.lease_token}',null)`);
+        assert.equal(read(id).status, 'not_sent');
+        sql(`select finish_email('${job.id}','${retry.lease_token}',null)`);
+        assert.equal(read(id).status, 'active');
+        assert.deepEqual(listFor('active'), [id]);
+        assert.deepEqual(listFor('not_sent'), []);
+        command('resend', { id, requestKey: crypto.randomUUID() });
+        assert.equal(read(id).status, 'active');
+        assert.equal(read(id).delivery_pending, false);
+        command('edit', {
+          ...input,
+          id,
+          email: 'corrected-status@example.test',
+          previousEmail: input.email,
+          previousUpdate: read(id).attendee.updated_at,
+        });
+        assert.equal(read(id).status, 'not_sent');
+        assert.equal(read(id).delivery_pending, false);
+        call('ticket:revoke', admin, { id });
+        assert.equal(read(id).status, 'revoked');
+      },
+    );
   },
 );

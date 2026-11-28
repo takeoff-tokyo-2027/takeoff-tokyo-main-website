@@ -353,6 +353,53 @@ async function route(request, env, waitUntil, onPaymentConfirmed) {
     });
     return json({ ...list, tickets: list.tickets.map(registrationPayment) });
   }
+  const registration = (action, data) =>
+    rpc(env, 'admin_registration', { p_user: user.id, p_action: action, p_data: data });
+  if (
+    (method === 'POST' && path === '/api/admin/tickets') ||
+    (method === 'PATCH' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)$/)))
+  ) {
+    const data = await body(request);
+    const fields = {
+      name: text(data.name, 200, true),
+      email: email(data.email),
+      type: text(data.type, 40, true),
+      company: text(data.company),
+      role: text(data.role),
+    };
+    if (method === 'POST')
+      return json(
+        await registration('create', { ...fields, requestKey: uuid(data.requestKey) }),
+        201,
+      );
+    return json(
+      await registration('edit', {
+        ...fields,
+        id: uuid(match[1]),
+        previousEmail: text(data.previousEmail, 254, true),
+        previousUpdate: text(data.previousUpdate, 50),
+      }),
+    );
+  }
+  if (method === 'POST' && path === '/api/admin/tickets/resend') {
+    const data = await body(request);
+    if (!Array.isArray(data.ids) || !data.ids.length || data.ids.length > 100)
+      throw new HttpError(400, 'Select between 1 and 100 tickets.');
+    return json(
+      await registration('resend_selected', {
+        ids: data.ids.map(uuid),
+        requestKey: uuid(data.requestKey),
+      }),
+      202,
+    );
+  }
+  if (method === 'POST' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)\/resend$/))) {
+    const data = await body(request);
+    return json(
+      await registration('resend', { id: uuid(match[1]), requestKey: uuid(data.requestKey) }),
+      202,
+    );
+  }
   const catalogCommand = (action, data = {}) =>
     rpc(env, 'ticket_catalog_admin', { p_user: user.id, p_action: action, p_data: data });
   if (path === '/api/admin/ticket-types') {
