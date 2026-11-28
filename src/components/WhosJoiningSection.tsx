@@ -22,10 +22,10 @@ const startups: Company[] = [
     src: '/images/logos/startups/alice.png',
   },
   {
-    name: 'Aniwell',
-    fullName: 'Aniwell',
-    url: 'https://aniwell.net/',
-    src: '/images/logos/startups/aniwell.png',
+    name: 'Ekei Labs',
+    fullName: 'Ekei Labs',
+    url: 'https://www.ekeilabs.com/',
+    src: '/images/logos/startups/ekei.png',
   },
   {
     name: 'Anosa AI',
@@ -55,10 +55,10 @@ const startups: Company[] = [
 
 const investors: Company[] = [
   {
-    name: 'Akai Wagon Partners',
-    fullName: 'Akai Wagon Partners',
-    url: 'https://akaiwagon.com/',
-    src: '/images/logos/investors/akaiwagon.png',
+    name: 'Partners Fund',
+    fullName: 'Partners Fund',
+    url: 'https://partnersfund.vc/',
+    src: '/images/logos/investors/partnersfund.png',
   },
   {
     name: 'Alpha VC',
