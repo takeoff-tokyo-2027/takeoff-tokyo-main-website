@@ -65,7 +65,20 @@ export function TicketsSection({
               >
                 <h3 id={`ticket-offer-${code}`}>{label}</h3>
                 <p className="ticket-offer__price">
-                  {ticket ? money(ticket.amount, ticket.currency) : 'Coming soon'}
+                  {ticket ? (
+                    <>
+                      {ticket.amount > 0 && (
+                        <span className="ticket-offer__promotion">
+                          <span className="visually-hidden">Full price </span>
+                          <s>{money(ticket.amount * 2, ticket.currency)}</s> <span>50% off</span>
+                        </span>
+                      )}
+                      <span className="visually-hidden">Current price </span>
+                      <strong>{money(ticket.amount, ticket.currency)}</strong>
+                    </>
+                  ) : (
+                    'Coming soon'
+                  )}
                 </p>
                 <ul>
                   {(ticketBenefits.get(code) ?? ['Full event access']).map((benefit) => (

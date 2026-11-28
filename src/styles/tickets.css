@@ -42,7 +42,22 @@
 }
 .ticket-offer__price {
   margin: var(--site-space-2) 0 var(--site-space-4);
+}
+.ticket-offer__price strong {
+  display: block;
+  font-size: var(--site-font-size-section-title);
   font-weight: var(--takeoff-font-weight-bold);
+  line-height: var(--site-line-height-title);
+}
+.ticket-offer__promotion {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: var(--site-space-1);
+  column-gap: var(--site-space-2);
+  color: var(--takeoff-accent-cyan-base);
+}
+.ticket-offer__promotion s {
+  color: var(--takeoff-color-text-secondary);
 }
 .ticket-offer ul {
   flex: 1;

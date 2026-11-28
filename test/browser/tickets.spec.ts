@@ -23,12 +23,15 @@ for (const width of [280, 320, 1280])
     await page.goto('/');
     const tickets = page.getByRole('region', { name: 'Tickets', exact: true });
     await expect(tickets.getByRole('article')).toHaveCount(2);
-    await expect(tickets.getByRole('article', { name: 'Startup', exact: true })).toContainText(
-      '¥4,200',
-    );
-    await expect(tickets.getByRole('article', { name: 'Investor', exact: true })).toContainText(
-      '¥8,400',
-    );
+    for (const [name, fullPrice, currentPrice] of [
+      ['Startup', '¥8,400', '¥4,200'],
+      ['Investor', '¥16,800', '¥8,400'],
+    ]) {
+      const card = tickets.getByRole('article', { name, exact: true });
+      await expect(card.locator('s')).toHaveText(fullPrice);
+      await expect(card.getByText('50% off', { exact: true })).toBeVisible();
+      await expect(card.locator('strong')).toHaveText(currentPrice);
+    }
     expect(
       await page
         .locator('#about')
@@ -186,6 +189,6 @@ test('catalog errors show a retry action and no fabricated prices', async ({ pag
   available = true;
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Get startup ticket', exact: true })).toBeEnabled();
-  await expect(page.locator('.ticket-offer__price').first()).toHaveText('¥4,200');
+  await expect(page.locator('.ticket-offer__price strong').first()).toHaveText('¥4,200');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
