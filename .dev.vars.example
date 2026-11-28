@@ -1,4 +1,6 @@
-# Copy to .dev.vars for manual wrangler dev. Set real deployments as Cloudflare secrets.
+# Reference for manual Wrangler bindings. For isolated local testing, run npm run local:prepare
+# and npm run dev, which generate and use .local-testing/.dev.vars.
+# Set deployed credentials as Cloudflare runtime secrets.
 SITE_URL=http://localhost:8788
 SUPABASE_URL=https://YOUR_PROJECT.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=
