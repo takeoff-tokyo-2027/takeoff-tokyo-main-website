@@ -87,9 +87,6 @@ export async function sponsorCheckout(env, stripe, slug, input) {
               unit_amount: attempt.amount,
               product_data: {
                 name: `${attempt.sponsor_name} — Takeoff Tokyo 2027 Sponsorship`,
-                ...(attempt.perks.length
-                  ? { description: attempt.perks.join('; ').slice(0, 500) }
-                  : {}),
               },
             },
           },

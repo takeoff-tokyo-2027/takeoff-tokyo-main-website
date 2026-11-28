@@ -125,7 +125,9 @@ test('sponsor checkout uses server snapshot, branding, minor units, idempotency 
           assert.equal(data.line_items[0].price_data.unit_amount, 12550);
           assert.equal(data.line_items[0].price_data.currency, 'usd');
           assert.equal(data.branding_settings.display_name, 'Takeoff Tokyo 2027');
-          assert.match(data.line_items[0].price_data.product_data.name, /Takeoff Tokyo 2027/);
+          assert.deepEqual(data.line_items[0].price_data.product_data, {
+            name: 'Demo Sponsor — Takeoff Tokyo 2027 Sponsorship',
+          });
           assert.doesNotMatch(JSON.stringify(data), /Super Office Hours/);
           assert.deepEqual(data.metadata, {
             type: 'sponsor',
@@ -270,7 +272,7 @@ test('signed sponsor webhooks stay separate from ticket fulfillment and ignore o
   assert.equal((await deliver()).status, 200);
   assert.equal(actions.length, 0);
 });
-test('sponsor email escapes content and renders the paid snapshot using current branding', () => {
+test('sponsor email links to the invoice and omits package perks', () => {
   const result = emailContent(
     {
       template: 'sponsor',
@@ -287,7 +289,13 @@ test('sponsor email escapes content and renders the paid snapshot using current 
   );
   assert.match(result.textContent, /\$125\.50/);
   assert.match(result.htmlContent, /&lt;Payer&gt;/);
-  assert.match(result.htmlContent, /&lt;Booth&gt;/);
+  assert.doesNotMatch(result.htmlContent, /Booth/);
+  assert.doesNotMatch(result.textContent, /Booth/);
+  assert.match(result.htmlContent, />View sponsorship invoice<\/a>/);
+  assert.match(
+    result.textContent,
+    /View sponsorship invoice: https:\/\/dev.example\/thanks-demo-sponsor/,
+  );
   assert.match(result.htmlContent, /https:\/\/dev.example\/thanks-demo-sponsor/);
   assert.doesNotMatch(result.htmlContent, /Super Office Hours/);
 });
