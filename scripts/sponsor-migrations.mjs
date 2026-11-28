@@ -3,18 +3,22 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
-const versions = [
+export const websiteMigrations = [
   '20261128090000_sponsor_invoices.sql',
   '20261128090001_sponsor_payment_state_fixes.sql',
   '20261128090002_sponsor_invoice_reconciliation.sql',
   '20261128090003_sponsor_checkout_countdown.sql',
   '20261128090004_sponsor_checkout_safeguards.sql',
   '20261128092436_discount_use_limits.sql',
+  '20261128090005_sponsor_slug_and_crew_issuance.sql',
+  '20261128090416_sponsor_payment_lifecycle.sql',
+  '20261128090417_checkout_only_events.sql',
+  '20261128090418_sponsor_checkout_safeguards.sql',
 ];
 export function sponsorSQL(staging = false) {
   const schema = staging ? 'staging' : 'public';
   const privateSchema = staging ? 'staging_private' : 'ticketing_private';
-  const migrations = versions.map((version, index) => {
+  const migrations = websiteMigrations.map((version, index) => {
     let body = readFileSync(new URL(`../supabase/migrations/${version}`, import.meta.url), 'utf8')
       .replace(/^\s*begin;/i, '')
       .replace(/commit;\s*$/i, '');

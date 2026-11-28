@@ -9,9 +9,9 @@ screenshots, and test records created in any environment, including production.
 Use dummy names such as `Example Company`, `Demo Sponsor`, or `Test Investor`,
 with matching dummy slugs and reserved example domains for contact details.
 
-## Refunds
+## Stripe scope
 
-The website must never initiate or offer refunds, through either customer or
-admin interfaces or API endpoints. Do not add refund creation calls to Stripe.
-Keep signed webhook reconciliation for refunds initiated outside the website so
-payment records and admission permissions remain accurate.
+The website manages ticket and sponsor Checkout Sessions, catalog pricing, and
+fulfillment. Subscribe only to Checkout Session completion, asynchronous success
+or failure, and expiration. Post-payment financial adjustments belong entirely
+outside this project.

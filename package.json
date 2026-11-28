@@ -22,6 +22,7 @@
     "test:admin-bootstrap": "node test/admin-bootstrap.integration.test.js",
     "email:check": "wrangler deploy --config workers/wrangler.toml --env \"\" --dry-run",
     "test:browser": "playwright test",
+    "test:browser:serve": "vite build --mode browser-test --outDir .local-testing/browser-dist && vite preview --mode browser-test --outDir .local-testing/browser-dist --host 127.0.0.1 --port 4173 --strictPort",
     "local:prepare": "node scripts/local-testing.mjs prepare",
     "dev:local": "node scripts/local-testing.mjs serve",
     "build:staging": "npm run check:styles && tsc && node scripts/build-staging.mjs",

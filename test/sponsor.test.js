@@ -272,6 +272,27 @@ test('sponsor admin API requires authentication and delegates role checks to ser
     409,
   );
 });
+test('sponsor delete forwards the displayed version and rejects a missing version', async (t) => {
+  const deletes = [];
+  mockFetch(t, async (url, options) => {
+    if (new URL(url).pathname === '/auth/v1/user')
+      return Response.json({ id, email_confirmed_at: '2026-11-01' });
+    deletes.push(JSON.parse(options.body));
+    return Response.json({});
+  });
+  const remove = (version) =>
+    onRequest({
+      env,
+      request: new Request(env.SITE_URL + '/api/admin/sponsors/' + id, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer test' },
+        body: JSON.stringify({ version }),
+      }),
+    });
+  assert.equal((await remove()).status, 400);
+  assert.equal((await remove(3)).status, 200);
+  assert.deepEqual(deletes, [{ p_action: 'delete', p_user: id, p_data: { id, version: 3 } }]);
+});
 test('public sponsor reads omit auth and browser-supplied payment state', async (t) => {
   mockFetch(t, async (url, options) => {
     assert.match(String(url), /rpc\/sponsor_command$/);
@@ -284,6 +305,40 @@ test('public sponsor reads omit auth and browser-supplied payment state', async 
   const response = await onRequest({ request: request('/sponsors/demo-sponsor?paid=1'), env });
   assert.equal((await response.json()).status, 'pending');
 });
+test('return links read the specific checkout attempt and normalize historical payment states', async (t) => {
+  let expected;
+  let invoice;
+  mockFetch(t, async (url, options) => {
+    assert.match(String(url), /rpc\/sponsor_command$/);
+    assert.deepEqual(JSON.parse(options.body), { p_action: 'public', p_data: expected });
+    return Response.json(invoice);
+  });
+  expected = { slug: input.slug, attemptId };
+  for (const status of ['pending', 'processing', 'paid', 'failed', 'expired', null, 'archived']) {
+    invoice = { ...input, status: 'pending', attempt_status: status };
+    const response = await onRequest({
+      request: request('/sponsors/demo-sponsor?payment=processing&attempt=' + attemptId),
+      env,
+    });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.status, 'pending');
+    assert.equal(data.attempt_status, status === 'archived' ? 'needs_review' : status);
+  }
+  expected = { slug: input.slug, legacyReturn: true };
+  invoice = { ...input, status: 'archived', attempt_status: null };
+  const legacy = await onRequest({
+    request: request('/sponsors/demo-sponsor?payment=processing'),
+    env,
+  });
+  assert.equal((await legacy.json()).status, 'needs_review');
+  const invalid = await onRequest({
+    request: request('/sponsors/demo-sponsor?attempt=invalid'),
+    env,
+  });
+  assert.equal(invalid.status, 400);
+});
+
 test('signed sponsor webhooks stay separate from ticket fulfillment and ignore other environments', async (t) => {
   let actions = [];
   const session = {

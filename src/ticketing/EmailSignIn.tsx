@@ -44,7 +44,7 @@ export function EmailSignIn({
       setCode('');
       setNow(Date.now());
       setRetryAt(Date.now() + 60000);
-      setNotice('Code sent.');
+      setNotice('If this email is eligible, a sign-in code will arrive in your inbox.');
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
