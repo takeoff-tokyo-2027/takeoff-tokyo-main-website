@@ -22,6 +22,13 @@ const startups: Company[] = [
     src: '/images/logos/startups/alice.png',
   },
   {
+    name: 'Alice',
+    fullName: 'Alice',
+    url: 'https://project-alice.us/',
+    src: '/images/logos/startups/alice.png',
+  },
+  
+  {
     name: 'Ekei Labs',
     fullName: 'Ekei Labs',
     url: 'https://www.ekeilabs.com/',
