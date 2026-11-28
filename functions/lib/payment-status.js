@@ -1,7 +1,14 @@
 // Keep historical database values out of customer and staff payment responses.
 const orderStatuses = new Set(['pending', 'paid', 'failed', 'expired', 'needs_review']);
 const sponsorStatuses = new Set(['pending', 'processing', 'paid', 'needs_review']);
-const attemptStatuses = new Set(['pending', 'processing', 'paid', 'failed', 'expired']);
+const attemptStatuses = new Set([
+  'pending',
+  'processing',
+  'paid',
+  'failed',
+  'expired',
+  'needs_review',
+]);
 
 function orderStatus(status) {
   return orderStatuses.has(status) ? status : 'needs_review';

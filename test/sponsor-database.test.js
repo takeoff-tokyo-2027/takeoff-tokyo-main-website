@@ -241,6 +241,53 @@ test(
         );
       }
 
+      await t.test(`${schema}: upgrade legacy sponsor statuses and keep payment history`, () => {
+        const inv = invoice('demo-legacy-status');
+        const attempt = command('checkout', { ...checkout, slug: inv.slug });
+        const payment = paymentFor(inv, attempt);
+        command('payment', payment);
+        const records = [
+          ['sponsor_invoices', inv.id],
+          ['sponsor_checkout_attempts', attempt.id],
+        ];
+        const snapshot = () =>
+          records.map(([table, id]) =>
+            sql(`select to_jsonb(r) - 'status' from ${schema}.${table} r where id='${id}'`),
+          );
+        const before = snapshot();
+        for (const [table, id] of records) {
+          const extraStatuses =
+            table === 'sponsor_invoices' ? "'needs_review'" : "'failed','expired'";
+          sql(`alter table ${schema}.${table} drop constraint ${table}_status_check;
+               alter table ${schema}.${table} add constraint ${table}_status_check
+                 check (status in ('pending','processing','paid','refunded',${extraStatuses}));
+               update ${schema}.${table} set status='refunded' where id='${id}'`);
+        }
+        const ledger = schema === 'public' ? 'ticketing_private' : 'staging_private';
+        sql(
+          `delete from ${ledger}.website_migrations where version='20261128105202_sponsor_payment_status.sql'`,
+        );
+        sql(sponsorSQL(schema === 'staging'));
+        sql(sponsorSQL(schema === 'staging'));
+        command('payment', { ...payment, eventId: `evt_${crypto.randomUUID()}` });
+        assert.deepEqual(snapshot(), before);
+        for (const [table, id] of records) {
+          assert.equal(
+            sql(`select status from ${schema}.${table} where id='${id}'`),
+            'needs_review',
+          );
+          assert.throws(
+            () => sql(`update ${schema}.${table} set status='refunded' where id='${id}'`),
+            new RegExp(`${table}_status_check`),
+          );
+        }
+        assert.throws(() => command('checkout', { ...checkout, slug: inv.slug }));
+        assert.throws(
+          () => command('payment', { ...payment, type: 'charge.refunded' }),
+          /Unsupported checkout event/,
+        );
+      });
+
       await t.test(`${schema}: linked sessions require verified expiry before replacement`, () => {
         const slug = 'demo-linked-expiry';
         const inv = invoice(slug);
