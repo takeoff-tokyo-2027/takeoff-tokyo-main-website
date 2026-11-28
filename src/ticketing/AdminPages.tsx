@@ -13,6 +13,7 @@ import { DiscountManager } from './DiscountManager';
 import { TicketCatalogManager, type AdminTicketType } from './TicketCatalogManager';
 import { Scanner } from './Scanner';
 import { statusLabel } from './display';
+import { SponsorInvoices } from './SponsorInvoices';
 interface Registration {
   id: string;
   full_name: string | null;
@@ -36,6 +37,7 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
   const prices = pathname.includes('ticket-types');
   const scan = pathname.includes('check-in');
   const discounts = pathname.includes('discounts');
+  const sponsors = pathname.startsWith('/admin/sponsors');
   const id = pathname.match(/^\/admin\/(?:registrations|crew)\/([^/]+)/)?.[1];
   const [data, setData] = useState<{ tickets: Registration[]; hasMore: boolean } | null>(null);
   const [detail, setDetail] = useState<Registration | null>(null);
@@ -49,7 +51,7 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
     setError('');
     setData(null);
     setDetail(null);
-    if (role !== 'admin' || scan || discounts || prices) return;
+    if (role !== 'admin' || scan || discounts || prices || sponsors) return;
     let canceled = false;
     const path = id
       ? `/admin/tickets/${id}`
@@ -68,11 +70,11 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
     };
   }, [pathname, search, revision, role]);
   useEffect(() => {
-    if (role === 'admin' && !prices)
+    if (role === 'admin' && !prices && !sponsors)
       void api<{ ticketTypes: AdminTicketType[] }>('/admin/ticket-types')
         .then((r) => setTypes(r.ticketTypes || []))
         .catch(() => {});
-  }, [role, prices]);
+  }, [role, prices, sponsors]);
   async function run(fn: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -94,6 +96,7 @@ export function AdminPages({ role }: { role: 'admin' | 'checkin' }) {
   if (scan) return <Scanner />;
   if (discounts) return <DiscountManager />;
   if (prices) return <TicketCatalogManager />;
+  if (sponsors) return <SponsorInvoices />;
   const base = crew ? '/admin/crew' : '/admin/registrations';
   return (
     <section className="ticket-form">

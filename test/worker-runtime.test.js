@@ -96,6 +96,8 @@ test(
       '/account/tickets',
       '/account/orders/example',
       '/admin/discounts',
+      '/admin/sponsors',
+      '/thanks-acme',
       '/terms-conditions',
       '/privacy-policy',
       '/scta',

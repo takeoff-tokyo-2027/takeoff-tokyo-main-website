@@ -1,5 +1,144 @@
 import { test, expect } from '@playwright/test';
 const id = '00000000-0000-4000-8000-000000000011';
+
+test('sponsor invoices support creation, currency conversion, logs and paid protection', async ({
+  page,
+}) => {
+  await setup(page);
+  let invoices: Record<string, unknown>[] = [];
+  await page.route('**/api/admin/sponsors**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/views'))
+      return route.fulfill({
+        json: { views: [{ viewed_at: '2026-11-28T12:00:00Z', city: 'Tokyo', country: 'JP' }] },
+      });
+    if (route.request().method() === 'PATCH') {
+      const data = route.request().postDataJSON();
+      invoices[0] = { ...invoices[0], ...data, version: Number(invoices[0].version) + 1 };
+      return route.fulfill({ json: invoices[0] });
+    }
+    if (route.request().method() === 'DELETE') {
+      invoices = [];
+      return route.fulfill({ json: {} });
+    }
+    if (route.request().method() === 'POST') {
+      const data = route.request().postDataJSON();
+      expect(data.amount).toBe(12550);
+      expect(data.perks).toEqual(['Booth', 'Logo']);
+      invoices = [
+        {
+          ...data,
+          id,
+          request_key: data.requestKey,
+          version: 1,
+          contact_email: data.contactEmail,
+          status: 'pending',
+          created_at: '2026-11-28T12:00:00Z',
+          paid_at: null,
+          view_count: 1,
+          checkout_locked: false,
+        },
+      ];
+      return route.fulfill({ json: invoices[0] });
+    }
+    return route.fulfill({ json: { sponsors: invoices } });
+  });
+  await page.goto('/admin/sponsors');
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Admin navigation' })
+      .getByRole('link', { name: 'Sponsor Invoice' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Create sponsor invoice' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Sponsor name').fill('Acme');
+  await dialog.getByLabel('URL slug').fill('acme');
+  await dialog.getByLabel('Currency', { exact: true }).selectOption('USD');
+  await dialog.getByLabel('Amount (USD').fill('125.50');
+  await dialog.getByLabel('Package perks').fill('Booth\nLogo');
+  await dialog.getByRole('button', { name: 'Save invoice' }).click();
+  await expect(page.getByText('$125.50', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '1 view', exact: true }).click();
+  await expect(dialog.getByText('Tokyo, JP')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await dialog.getByLabel('Amount (USD').fill('150.00');
+  await dialog.getByRole('button', { name: 'Save invoice' }).click();
+  await expect(page.getByText('$150.00', { exact: true })).toBeVisible();
+  invoices[0].checkout_locked = true;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
+  invoices[0].status = 'paid';
+  invoices[0].checkout_locked = false;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.getByText('paid', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('sponsor-admin.png'), fullPage: true });
+  invoices[0].status = 'pending';
+  invoices[0].checkout_locked = false;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Confirm deletion' }).click();
+  await expect(page.getByText('No sponsor invoices yet.')).toBeVisible();
+});
+
+test('public sponsor links require no sign-in and confirm only server-verified payments', async ({
+  page,
+}) => {
+  await setup(page, null, false);
+  let status = 'pending';
+  let checkouts = 0;
+  await page.route('**/api/sponsors/acme**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/checkout')) {
+      checkouts++;
+      expect(route.request().postDataJSON()).toEqual({
+        name: 'Payer',
+        email: 'payer@example.test',
+      });
+      return route.fulfill({ json: { url: 'https://checkout.stripe.test/sponsor' } });
+    }
+    return route.fulfill({
+      json: {
+        name: 'Acme',
+        slug: 'acme',
+        amount: 100000,
+        currency: 'JPY',
+        perks: ['Booth'],
+        status,
+      },
+    });
+  });
+  await page.route('https://checkout.stripe.test/**', (route) =>
+    route.fulfill({ body: 'Secure checkout' }),
+  );
+  await page.goto('/thanks-acme?paid=1');
+  await expect(page.getByRole('heading', { name: 'Acme Sponsorship' })).toBeVisible();
+  await expect(page.getByText('Sponsorship confirmed!', { exact: false })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.screenshot({ path: test.info().outputPath('sponsor-mobile.png'), fullPage: true });
+  await page.getByLabel('Contact name').fill('Payer');
+  await page.getByLabel('Receipt email').fill('payer@example.test');
+  await page.getByRole('button', { name: 'Continue to secure payment' }).click();
+  await expect(page).toHaveURL('https://checkout.stripe.test/sponsor');
+  expect(checkouts).toBe(1);
+  status = 'paid';
+  await page.goto('/thanks-acme?payment=processing');
+  await expect(page.getByText('Sponsorship confirmed!', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toHaveCount(0);
+});
+
+test('check-in staff cannot open sponsor invoices', async ({ page }) => {
+  await setup(page, 'checkin');
+  await page.goto('/admin/sponsors');
+  await expect(page.getByRole('link', { name: 'Sponsor Invoice' })).toHaveCount(0);
+  await expect(page.getByText('This account only has access to')).toBeVisible();
+});
 async function setup(
   page: import('@playwright/test').Page,
   role: string | null = 'admin',

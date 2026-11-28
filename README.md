@@ -274,6 +274,28 @@ New public types appear automatically in checkout, registration filters and disc
 
 Apply migration `20261112074916_admin_ticket_pricing.sql` from the schema repository before deploying these routes. Local development applies it to the local stack; hosted staging uses the rendered staging bundle, and production uses the canonical public-schema migration. These deployments require **Products and Prices read/write** Stripe permissions alongside the existing Checkout/Coupons write and Charges read permissions.
 
+### Sponsor invoices
+
+Event admins can open **Sponsor Invoice** at `/admin/sponsors` to create a sponsorship package, copy its `/thanks-<slug>` payment link, review view counts and approximate location logs, and edit or delete unpaid invoices. Packages support JPY, USD and EUR, optional internal contact email, and up to 30 perks. Enter whole yen for JPY and major units for USD/EUR (for example, `125.50`); APIs store integer minor units. Contact emails and view logs are admin-only. Deleted slugs remain reserved. The public page and Stripe Checkout use Takeoff Tokyo 2027 branding. Sponsorship payments do not issue attendee tickets.
+
+The section uses the existing Supabase JWT/event-admin authorization, `SITE_URL`, `APP_ENV`, `SUPABASE_DB_SCHEMA`, Stripe keys/webhook, and Brevo/outbox configuration. No sponsor-specific passwords or secrets are needed. Local/staging require sandbox keys; Checkout metadata separates events and environments. Public links contain no sign-in requirement and should be shared only with their intended recipients. View logs retain the latest 500 visits in the UI; location comes from Cloudflare, with no IP address stored.
+
+The website-owned migration `supabase/migrations/20261128090000_sponsor_invoices.sql` must be applied **after** the canonical schema migrations. `local:start` and `dev`/`local:web` apply it automatically to the local Docker database after the canonical migrations, using a separate idempotent website migration ledger. `SCHEMA_REPO_DIR` continues to select the canonical schema checkout; no files are written there.
+
+For hosted staging, first apply the canonical staging bundle as documented above, then generate and review the website addition:
+
+```sh
+npm run db:sponsors:sql -- --staging /tmp/takeoff-sponsor-staging.sql
+```
+
+Apply that generated bundle in the hosted Supabase SQL editor. It touches only `staging` / `staging_private`; keep only `staging` exposed through the Data API. For production, generate with `npm run db:sponsors:sql -- /tmp/takeoff-sponsor-production.sql` and review/apply separately when releasing. Both generated bundles can be reapplied safely. This issue's implementation does not apply hosted SQL or deploy services.
+
+An open Checkout locks invoice edits/deletion for up to 31 minutes, and retries from the same payer email resume that attempt. Checkout prices and package details are captured server-side; client amounts are ignored. Canceled checkouts can be resumed or allowed to expire before edits. Payments awaiting asynchronous confirmation remain locked until a success/failure webhook. A Stripe return URL never marks an invoice paid. Signed webhooks check session identity, amount, currency and environment before updating status and queuing one confirmation email per successful attempt. Delayed payments against an edited/deleted invoice and additional payments require admin review. Refunds update invoice status without issuing tickets.
+
+For local verification, use the existing `local:stripe` listener and local inbox; for staging, use the stable dev Preview origin and an allowlisted receipt email. Complete a sandbox payment, check that the invoice becomes paid, and verify the branded email. Register the same Checkout completion, asynchronous payment and refund events as ticket purchases. Checkout explicitly overrides its header business name to Takeoff Tokyo 2027 using [Stripe's session branding settings](https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-branding_settings). Stripe still uses account-level business details in receipts and terms; review those and the account logo in the Stripe Dashboard before release if the account previously served Super Office Hours.
+
+`npm test` covers the sponsor API, Stripe payloads/webhooks, branding and environment selection. `npm run test:browser -- --grep sponsor` covers admin creation, public payment flow and role visibility. To run the transactional database suite, supply `TEST_SPONSOR_DATABASE_URL` pointing to a **disposable empty database** with `psql` available. For an unexposed local Docker database, also set `TEST_SPONSOR_DATABASE_CONTAINER` and use the disposable database name as the URL value. The suite bootstraps only that database and verifies permissions, concurrency, fulfillment, refunds, outbox deduplication and staging isolation.
+
 ### Verify local sandbox payments
 
 Keep `npm run local:stripe` running alongside `npm run dev`. Complete a checkout created by the local website in Stripe sandbox mode. The verified webhook marks its local `orders` row paid, saves the Checkout Session/PaymentIntent IDs and payment timestamp, issues `tickets`, records a deduplicated `stripe_events` entry, and queues the purchase email. Discount usage and purchasing emails derive from successfully paid orders. Check-in usage is tracked separately in `ticket_checkins`. Card numbers and CVC are not stored.

@@ -1,0 +1,20 @@
+.sponsor-page {
+  --site-container-width: var(--site-width-form);
+  display: grid;
+  gap: var(--site-space-6);
+  padding-block: var(--site-section-spacing);
+}
+.sponsor-link {
+  overflow-wrap: anywhere;
+}
+.ticket-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: var(--site-space-3);
+  background: var(--takeoff-color-bg-input-field);
+  color: var(--takeoff-color-text-primary-white);
+  border: 1px solid var(--takeoff-border-default);
+  border-radius: var(--takeoff-radius-small);
+  font: inherit;
+  resize: vertical;
+}

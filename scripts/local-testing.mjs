@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseEnv } from 'node:util';
 import { sandboxKey } from './sandbox-key.mjs';
+import { applyLocalSponsorMigration } from './sponsor-migrations.mjs';
 import { loopback, databaseSchema, stripeSecret } from '../functions/lib/environment.js';
 const root = resolve(import.meta.dirname, '..');
 const schema = resolve(process.env.SCHEMA_REPO_DIR || resolve(root, '../takeoff-tokyo-supabase'));
@@ -62,6 +63,7 @@ try {
         'takeoff-tokyo-local-testing',
       ]);
       run('supabase', ['migration', 'up', '--workdir', schema]);
+      applyLocalSponsorMigration(schema);
     } else run('supabase', ['stop', '--workdir', schema]);
   } else if (action === 'prepare') {
     if (!existsSync(resolve(schema, 'supabase/config.toml')))
@@ -138,6 +140,7 @@ try {
     } else if (action === 'serve' || action === 'web') {
       // Keep the local API schema in step with the frontend on every startup.
       run('supabase', ['migration', 'up', '--workdir', schema]);
+      applyLocalSponsorMigration(schema);
       const folder = resolve(root, '.local-testing');
       mkdirSync(folder, { recursive: true });
       run('vite', ['build', '--mode', 'local-testing', '--outDir', '.local-testing/dist'], {
