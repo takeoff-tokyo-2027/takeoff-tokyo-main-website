@@ -13,9 +13,7 @@ export const AboutSection: React.FC = () => (
             Started in 2023, Takeoff Tokyo brings together the best founders, investors and companies on the planet. Startups will go head to head in a pitch contest, entrepreneurs and investors will share their experiences on panel discussions.
           </p>
           <p>
-            Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat
-            nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui
-            officia deserunt mollit anim id est laborum.
+            The 2027 edition will bring together 250 investors and 500 startups. 
           </p>
         </div>
         <iframe
