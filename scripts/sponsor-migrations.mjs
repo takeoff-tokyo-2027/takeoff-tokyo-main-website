@@ -8,6 +8,7 @@ const versions = [
   '20261128090001_sponsor_payment_state_fixes.sql',
   '20261128090002_sponsor_invoice_reconciliation.sql',
   '20261128090003_sponsor_checkout_countdown.sql',
+  '20261128092436_discount_use_limits.sql',
 ];
 export function sponsorSQL(staging = false) {
   const schema = staging ? 'staging' : 'public';
@@ -18,6 +19,7 @@ export function sponsorSQL(staging = false) {
       .replace(/commit;\s*$/i, '');
     if (staging)
       body = body
+        .replaceAll('ticketing_private.', 'staging_private.')
         .replaceAll('public.', 'staging.')
         .replaceAll('search_path=public', 'search_path=staging');
     // Existing installations may have applied the original SQL outside this ledger.

@@ -212,13 +212,18 @@ test('forged Stripe webhook signatures are rejected without fulfillment', async 
 test('discount inputs normalize codes and enforce specific tickets and percentage bounds', () => {
   assert.equal(discountCode(' launch20 '), 'LAUNCH20');
   assert.equal(
-    discountInput({ code: 'x', percentage: 12.5, tickets: ['startup'] }).percentage,
+    discountInput({ code: 'x', maxUses: 1, percentage: 12.5, tickets: ['startup'] }).percentage,
     12.5,
   );
+  for (const maxUses of [undefined, null, 0, -1, 1.5, '1', true, 2147483648])
+    assert.throws(
+      () => discountInput({ code: 'X', percentage: 10, tickets: ['startup'], maxUses }),
+      /Maximum uses/,
+    );
   for (const percentage of [0, -1, 100.01, 1.234, null, 'bad'])
-    assert.throws(() => discountInput({ code: 'X', percentage, tickets: ['startup'] }));
+    assert.throws(() => discountInput({ code: 'X', maxUses: 1, percentage, tickets: ['startup'] }));
   for (const tickets of [[], ['crew'], ['bad-code'], 'startup'])
-    assert.throws(() => discountInput({ code: 'X', percentage: 10, tickets }));
+    assert.throws(() => discountInput({ code: 'X', maxUses: 1, percentage: 10, tickets }));
   assert.equal(
     checkoutInput({
       name: 'Buyer',
