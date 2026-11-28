@@ -15,7 +15,7 @@ const literal = (v) => `'${JSON.stringify(v).replaceAll("'", "''")}'::jsonb`;
 test(
   'sponsor database: role checks, concurrent checkout, immutable payments, outbox and isolation',
   { skip: !database },
-  async () => {
+  async (t) => {
     const executable = container ? 'docker' : 'psql';
     const args = [
       ...(container ? ['exec', '--user', 'postgres', container, 'psql'] : []),
@@ -42,7 +42,7 @@ test(
     if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if;
     if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role; end if; end $$;`);
     for (const file of readdirSync(new URL('../supabase/migrations/', import.meta.url))
-      .filter((f) => f.endsWith('.sql'))
+      .filter((f) => f.endsWith('.sql') && f <= '20261128090000_sponsor_invoices.sql')
       .sort())
       sql(readFileSync(new URL('../supabase/migrations/' + file, import.meta.url), 'utf8'));
     sql(`insert into auth.users values ('${admin}','admin@example.test',now()),('${buyer}','buyer@example.test',now()),('${staff}','staff@example.test',now());
@@ -50,10 +50,10 @@ test(
     insert into event_staff select id,'${staff}','checkin' from events;`);
     for (const user of [null, buyer, staff]) assert.throws(() => call('list', {}, user));
     assert.throws(() => sql('set role authenticated; select * from sponsor_invoices'));
-    assert.throws(() => sql(`set role anon; ${query('public', { slug: 'acme' })}`));
+    assert.throws(() => sql(`set role anon; ${query('public', { slug: 'demo-sponsor' })}`));
     const input = {
-      name: 'Acme',
-      slug: 'acme',
+      name: 'Demo Sponsor',
+      slug: 'demo-sponsor',
       amount: 12550,
       currency: 'USD',
       perks: ['Booth'],
@@ -63,7 +63,7 @@ test(
     assert.equal(call('create', input, admin).id, inv.id);
     assert.throws(() => call('create', { ...input, amount: 1 }, admin));
     assert.throws(() => call('create', { ...input, requestKey: crypto.randomUUID() }, admin));
-    const checkout = { slug: 'acme', name: 'Buyer', email: 'buyer@example.test' };
+    const checkout = { slug: 'demo-sponsor', name: 'Buyer', email: 'buyer@example.test' };
     const attempts = await Promise.all(
       [1, 2].map(() =>
         execute(executable, [...args, '-c', query('checkout', checkout)], { timeout: 15000 }).then(
@@ -94,25 +94,25 @@ test(
       paymentIntent: 'pi_sponsor',
     };
     assert.throws(() => call('payment', { ...payment, amount: 1 }));
-    assert.equal(call('public', { slug: 'acme' }).status, 'pending');
+    assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'pending');
     call('payment', payment);
     call('payment', payment);
     call('payment', { ...payment, eventId: 'evt_sponsor_duplicate' });
-    assert.equal(call('public', { slug: 'acme' }).status, 'paid');
+    assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'paid');
     assert.equal(sql("select count(*) from email_outbox where template='sponsor'"), '1');
     assert.equal(sql('select count(*) from tickets'), '0');
     assert.throws(() => call('delete', { id: inv.id }, admin));
     assert.throws(() => call('checkout', checkout));
-    call('view', { slug: 'acme', city: 'Tokyo', country: 'JP' });
+    call('view', { slug: 'demo-sponsor', city: 'Tokyo', country: 'JP' });
     assert.equal(call('views', { id: inv.id }, admin).views[0].city, 'Tokyo');
     assert.equal(call('list', {}, admin).sponsors[0].view_count, 1);
-    assert.equal(call('public', { slug: 'acme' }).contact_email, undefined);
+    assert.equal(call('public', { slug: 'demo-sponsor' }).contact_email, undefined);
     call('refund', { id: attempt.id, paymentIntent: 'pi_sponsor', refunded: 100 });
-    assert.equal(call('public', { slug: 'acme' }).status, 'needs_review');
+    assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'needs_review');
     call('refund', { id: attempt.id, paymentIntent: 'pi_sponsor', refunded: 12550 });
-    assert.equal(call('public', { slug: 'acme' }).status, 'refunded');
+    assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'refunded');
     call('payment', { ...payment, eventId: 'evt_old_after_refund' });
-    assert.equal(call('public', { slug: 'acme' }).status, 'refunded');
+    assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'refunded');
 
     const unpaid = call(
       'create',
@@ -170,6 +170,13 @@ test(
     assert.equal(call('public', { slug: 'late' }).status, 'needs_review');
     assert.equal(call('public', { slug: 'late' }).amount, 20000);
 
+    // Upgrade an existing installation without losing invoices or changing permissions.
+    sql(sponsorSQL());
+    assert.equal(call('public', { slug: 'late' }).amount, 20000);
+    assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'refunded');
+    assert.equal(sql('select count(*) from ticketing_private.website_migrations'), '3');
+    assert.throws(() => sql(`set role anon; ${query('public', { slug: 'demo-sponsor' })}`));
+
     // Render the same baseline into staging, then apply the website-only addition twice.
     sql('create schema staging; create schema staging_private');
     for (const file of readdirSync(new URL('../supabase/migrations/', import.meta.url))
@@ -189,9 +196,318 @@ test(
     sql(sponsorSQL());
     sql(`insert into staging.event_staff select id,'${admin}','admin' from staging.events`);
     assert.equal(call('list', {}, admin, 'staging').sponsors.length, 0);
-    assert.throws(() => call('public', { slug: 'acme' }, null, 'staging'));
+    assert.throws(() => call('public', { slug: 'demo-sponsor' }, null, 'staging'));
     call('create', { ...input, requestKey: crypto.randomUUID() }, admin, 'staging');
-    assert.equal(call('public', { slug: 'acme' }, null, 'staging').status, 'pending');
-    assert.equal(call('public', { slug: 'acme' }).status, 'refunded');
+    assert.equal(call('public', { slug: 'demo-sponsor' }, null, 'staging').status, 'pending');
+    assert.equal(call('public', { slug: 'demo-sponsor' }).status, 'refunded');
+
+    for (const schema of ['public', 'staging']) {
+      const command = (action, data, user = null) => call(action, data, user, schema);
+      const attemptStatus = (id) =>
+        sql(`select status from ${schema}.sponsor_checkout_attempts where id='${id}'`);
+      function invoice(slug) {
+        return command(
+          'create',
+          {
+            ...input,
+            name: 'Demo Sponsor',
+            slug,
+            requestKey: crypto.randomUUID(),
+          },
+          admin,
+        );
+      }
+      function paymentFor(invoice, attempt, overrides = {}) {
+        return {
+          ...payment,
+          id: attempt.id,
+          invoiceId: invoice.id,
+          sessionId: `cs_${attempt.id}`,
+          paymentIntent: `pi_${attempt.id}`,
+          eventId: `evt_${crypto.randomUUID()}`,
+          ...overrides,
+        };
+      }
+      function expireLocally(attempt) {
+        sql(
+          `update ${schema}.sponsor_checkout_attempts set expires_at=now()-interval '1 minute' where id='${attempt.id}'`,
+        );
+      }
+
+      await t.test(`${schema}: unpaid completions cannot revive failed or expired attempts`, () => {
+        for (const terminal of ['failed', 'expired']) {
+          const slug = `terminal-${terminal}`;
+          const inv = invoice(slug);
+          const attempt = command('checkout', { ...checkout, slug });
+          const event = paymentFor(inv, attempt, { paymentStatus: 'unpaid' });
+          const failure = {
+            ...event,
+            type:
+              terminal === 'failed'
+                ? 'checkout.session.async_payment_failed'
+                : 'checkout.session.expired',
+          };
+          command('payment', failure);
+          const lateCompletion = { ...event, eventId: `evt_${crypto.randomUUID()}` };
+          command('payment', lateCompletion);
+          command('payment', lateCompletion);
+          assert.equal(attemptStatus(attempt.id), terminal);
+          assert.equal(command('public', { slug }).status, 'pending');
+          command('update', { ...input, slug, id: inv.id, version: 1 }, admin);
+          const retry = command('checkout', { ...checkout, slug });
+          assert.notEqual(retry.id, attempt.id);
+          command(
+            'payment',
+            paymentFor(inv, retry, { type: failure.type, paymentStatus: 'unpaid' }),
+          );
+          command('delete', { id: inv.id }, admin);
+        }
+      });
+
+      await t.test(
+        `${schema}: verified success still fulfills a terminal attempt exactly once`,
+        () => {
+          const slug = 'late-success';
+          const inv = invoice(slug);
+          const attempt = command('checkout', { ...checkout, slug });
+          command(
+            'payment',
+            paymentFor(inv, attempt, {
+              type: 'checkout.session.async_payment_failed',
+              paymentStatus: 'unpaid',
+            }),
+          );
+          const success = paymentFor(inv, attempt, {
+            type: 'checkout.session.async_payment_succeeded',
+          });
+          command('payment', success);
+          command('payment', success);
+          assert.equal(command('public', { slug }).status, 'paid');
+          assert.equal(
+            sql(
+              `select count(*) from ${schema}.email_outbox where dedupe_key='sponsor:${attempt.id}'`,
+            ),
+            '1',
+          );
+        },
+      );
+
+      await t.test(`${schema}: delayed failures cannot reopen another processing checkout`, () => {
+        for (const type of ['checkout.session.expired', 'checkout.session.async_payment_failed']) {
+          const slug = type.endsWith('expired') ? 'overlap-expired' : 'overlap-failed';
+          const inv = invoice(slug);
+          const first = command('checkout', { ...checkout, slug });
+          expireLocally(first);
+          const second = command('checkout', { ...checkout, slug });
+          command('payment', paymentFor(inv, second, { paymentStatus: 'unpaid' }));
+          command('payment', paymentFor(inv, first, { type, paymentStatus: 'unpaid' }));
+          assert.equal(command('public', { slug }).status, 'processing');
+          assert.equal(attemptStatus(second.id), 'processing');
+          assert.throws(() => command('checkout', { ...checkout, slug }));
+          assert.throws(() => command('update', { ...input, slug, id: inv.id, version: 1 }, admin));
+          assert.throws(() => command('delete', { id: inv.id }, admin));
+          // Checkout also defends against an inconsistent invoice status left by older code.
+          sql(`update ${schema}.sponsor_invoices set status='pending' where id='${inv.id}'`);
+          assert.throws(() => command('checkout', { ...checkout, slug }));
+          sql(`update ${schema}.sponsor_invoices set status='processing' where id='${inv.id}'`);
+          command(
+            'payment',
+            paymentFor(inv, second, {
+              type: 'checkout.session.async_payment_failed',
+              paymentStatus: 'unpaid',
+            }),
+          );
+          assert.equal(command('public', { slug }).status, 'pending');
+          assert.notEqual(command('checkout', { ...checkout, slug }).id, second.id);
+        }
+      });
+
+      await t.test(
+        `${schema}: refunds retain review status until every collected payment is refunded`,
+        () => {
+          for (const order of ['old-first', 'new-first']) {
+            const slug = `multiple-payments-${order}`;
+            const inv = invoice(slug);
+            const first = command('checkout', { ...checkout, slug });
+            expireLocally(first);
+            const second = command('checkout', { ...checkout, slug });
+            command('payment', paymentFor(inv, second));
+            command('payment', paymentFor(inv, first));
+            assert.equal(command('public', { slug }).status, 'needs_review');
+            const [refundFirst, refundLast] =
+              order === 'old-first' ? [first, second] : [second, first];
+            const refund = (attempt, refunded) =>
+              command('refund', {
+                id: attempt.id,
+                paymentIntent: `pi_${attempt.id}`,
+                refunded,
+              });
+            refund(refundFirst, input.amount);
+            assert.equal(attemptStatus(refundFirst.id), 'refunded');
+            assert.equal(attemptStatus(refundLast.id), 'paid');
+            assert.equal(command('public', { slug }).status, 'needs_review');
+            refund(refundFirst, input.amount);
+            refund(refundLast, 100);
+            assert.equal(command('public', { slug }).status, 'needs_review');
+            refund(refundLast, input.amount);
+            assert.equal(command('public', { slug }).status, 'refunded');
+            refund(refundLast, 100);
+            command('payment', paymentFor(inv, first));
+            assert.equal(command('public', { slug }).status, 'refunded');
+          }
+        },
+      );
+
+      await t.test(`${schema}: a refund cannot hide another processing payment`, () => {
+        const slug = 'refund-processing';
+        const inv = invoice(slug);
+        const first = command('checkout', { ...checkout, slug });
+        expireLocally(first);
+        const second = command('checkout', { ...checkout, slug });
+        command('payment', paymentFor(inv, second, { paymentStatus: 'unpaid' }));
+        command('payment', paymentFor(inv, first));
+        command('refund', {
+          id: first.id,
+          paymentIntent: `pi_${first.id}`,
+          refunded: input.amount,
+        });
+        assert.equal(command('public', { slug }).status, 'needs_review');
+        assert.equal(attemptStatus(second.id), 'processing');
+        command(
+          'payment',
+          paymentFor(inv, second, { type: 'checkout.session.async_payment_succeeded' }),
+        );
+        assert.equal(command('public', { slug }).status, 'needs_review');
+      });
+
+      await t.test(`${schema}: later success cannot clear review of an edited invoice`, () => {
+        for (const order of ['old-first', 'new-first']) {
+          const slug = `edited-payments-${order}`;
+          const inv = invoice(slug);
+          const oldAttempt = command('checkout', { ...checkout, slug });
+          expireLocally(oldAttempt);
+          command('update', { ...input, slug, id: inv.id, version: 1, amount: 20000 }, admin);
+          const newAttempt = command('checkout', { ...checkout, slug });
+          const oldPayment = paymentFor(inv, oldAttempt);
+          const newPayment = paymentFor(inv, newAttempt, { amount: 20000 });
+          if (order === 'old-first') {
+            command('payment', oldPayment);
+            assert.equal(command('public', { slug }).status, 'needs_review');
+            assert.equal(
+              sql(`select paid_at is null from ${schema}.sponsor_invoices where id='${inv.id}'`),
+              't',
+            );
+            command('payment', newPayment);
+          } else {
+            command('payment', newPayment);
+            command('payment', oldPayment);
+          }
+          assert.equal(command('public', { slug }).status, 'needs_review');
+          assert.equal(command('public', { slug }).amount, 20000);
+          assert.equal(
+            sql(
+              `select count(*) from ${schema}.sponsor_checkout_attempts where invoice_id='${inv.id}' and status='paid'`,
+            ),
+            '2',
+          );
+          command('payment', { ...newPayment, eventId: `evt_${crypto.randomUUID()}` });
+          assert.equal(command('public', { slug }).status, 'needs_review');
+          assert.throws(() => command('checkout', { ...checkout, slug }));
+        }
+      });
+
+      await t.test(`${schema}: terminal failures reconcile externally refunded payments`, () => {
+        for (const type of ['checkout.session.async_payment_failed', 'checkout.session.expired']) {
+          const slug = type.endsWith('expired') ? 'refunded-then-expired' : 'refunded-then-failed';
+          const inv = invoice(slug);
+          const collected = command('checkout', { ...checkout, slug });
+          expireLocally(collected);
+          const processing = command('checkout', { ...checkout, slug });
+          command('payment', paymentFor(inv, processing, { paymentStatus: 'unpaid' }));
+          command('payment', paymentFor(inv, collected));
+          command('refund', {
+            id: collected.id,
+            paymentIntent: `pi_${collected.id}`,
+            refunded: input.amount,
+          });
+          assert.equal(command('public', { slug }).status, 'needs_review');
+          const failure = paymentFor(inv, processing, { type, paymentStatus: 'unpaid' });
+          command('payment', failure);
+          assert.equal(command('public', { slug }).status, 'refunded');
+          assert.equal(
+            attemptStatus(processing.id),
+            type.endsWith('expired') ? 'expired' : 'failed',
+          );
+          command('payment', failure);
+          command('payment', paymentFor(inv, processing, { paymentStatus: 'unpaid' }));
+          assert.equal(command('public', { slug }).status, 'refunded');
+          assert.throws(() => command('checkout', { ...checkout, slug }));
+        }
+      });
+
+      await t.test(
+        `${schema}: terminal failures retain review when money remains collected`,
+        () => {
+          const slug = 'partial-refund-then-failed';
+          const inv = invoice(slug);
+          const collected = command('checkout', { ...checkout, slug });
+          expireLocally(collected);
+          const processing = command('checkout', { ...checkout, slug });
+          command('payment', paymentFor(inv, processing, { paymentStatus: 'unpaid' }));
+          command('payment', paymentFor(inv, collected));
+          command('refund', {
+            id: collected.id,
+            paymentIntent: `pi_${collected.id}`,
+            refunded: 100,
+          });
+          command(
+            'payment',
+            paymentFor(inv, processing, {
+              type: 'checkout.session.async_payment_failed',
+              paymentStatus: 'unpaid',
+            }),
+          );
+          assert.equal(command('public', { slug }).status, 'needs_review');
+          assert.equal(attemptStatus(collected.id), 'paid');
+        },
+      );
+
+      await t.test(
+        `${schema}: external refunds resolve only after the last processing failure`,
+        () => {
+          const slug = 'refund-two-processing';
+          const inv = invoice(slug);
+          const collected = command('checkout', { ...checkout, slug });
+          expireLocally(collected);
+          const first = command('checkout', { ...checkout, slug });
+          expireLocally(first);
+          const last = command('checkout', { ...checkout, slug });
+          for (const attempt of [first, last])
+            command('payment', paymentFor(inv, attempt, { paymentStatus: 'unpaid' }));
+          command('payment', paymentFor(inv, collected));
+          command('refund', {
+            id: collected.id,
+            paymentIntent: `pi_${collected.id}`,
+            refunded: input.amount,
+          });
+          command(
+            'payment',
+            paymentFor(inv, first, {
+              type: 'checkout.session.async_payment_failed',
+              paymentStatus: 'unpaid',
+            }),
+          );
+          assert.equal(command('public', { slug }).status, 'needs_review');
+          command(
+            'payment',
+            paymentFor(inv, last, {
+              type: 'checkout.session.async_payment_failed',
+              paymentStatus: 'unpaid',
+            }),
+          );
+          assert.equal(command('public', { slug }).status, 'refunded');
+        },
+      );
+    }
   },
 );

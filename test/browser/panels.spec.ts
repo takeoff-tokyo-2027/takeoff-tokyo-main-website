@@ -51,8 +51,8 @@ test('sponsor invoices support creation, currency conversion, logs and paid prot
   ).toBeVisible();
   await page.getByRole('button', { name: 'Create sponsor invoice' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Sponsor name').fill('Acme');
-  await dialog.getByLabel('URL slug').fill('acme');
+  await dialog.getByLabel('Sponsor name').fill('Demo Sponsor');
+  await dialog.getByLabel('URL slug').fill('demo-sponsor');
   await dialog.getByLabel('Currency', { exact: true }).selectOption('USD');
   await dialog.getByLabel('Amount (USD').fill('125.50');
   await dialog.getByLabel('Package perks').fill('Booth\nLogo');
@@ -89,7 +89,7 @@ test('public sponsor links require no sign-in and confirm only server-verified p
   await setup(page, null, false);
   let status = 'pending';
   let checkouts = 0;
-  await page.route('**/api/sponsors/acme**', async (route) => {
+  await page.route('**/api/sponsors/demo-sponsor**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/checkout')) {
       checkouts++;
@@ -101,8 +101,8 @@ test('public sponsor links require no sign-in and confirm only server-verified p
     }
     return route.fulfill({
       json: {
-        name: 'Acme',
-        slug: 'acme',
+        name: 'Demo Sponsor',
+        slug: 'demo-sponsor',
         amount: 100000,
         currency: 'JPY',
         perks: ['Booth'],
@@ -113,8 +113,8 @@ test('public sponsor links require no sign-in and confirm only server-verified p
   await page.route('https://checkout.stripe.test/**', (route) =>
     route.fulfill({ body: 'Secure checkout' }),
   );
-  await page.goto('/thanks-acme?paid=1');
-  await expect(page.getByRole('heading', { name: 'Acme Sponsorship' })).toBeVisible();
+  await page.goto('/thanks-demo-sponsor?paid=1');
+  await expect(page.getByRole('heading', { name: 'Demo Sponsor Sponsorship' })).toBeVisible();
   await expect(page.getByText('Sponsorship confirmed!', { exact: false })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toBeVisible();
@@ -128,7 +128,7 @@ test('public sponsor links require no sign-in and confirm only server-verified p
   await expect(page).toHaveURL('https://checkout.stripe.test/sponsor');
   expect(checkouts).toBe(1);
   status = 'paid';
-  await page.goto('/thanks-acme?payment=processing');
+  await page.goto('/thanks-demo-sponsor?payment=processing');
   await expect(page.getByText('Sponsorship confirmed!', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue to secure payment' })).toHaveCount(0);
 });

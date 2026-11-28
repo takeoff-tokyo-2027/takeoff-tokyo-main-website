@@ -97,7 +97,7 @@ test(
       '/account/orders/example',
       '/admin/discounts',
       '/admin/sponsors',
-      '/thanks-acme',
+      '/thanks-demo-sponsor',
       '/terms-conditions',
       '/privacy-policy',
       '/scta',

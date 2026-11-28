@@ -14,6 +14,10 @@ Run `bun run lint` for ESLint checks and `bun run format:check` to check Prettie
 
 The Code quality GitHub Actions workflow runs lint, formatting, and the CSS policy check on every push and pull request. Checks report failures without modifying the pushed code. Generated files, local configuration, assets, and the separately maintained Supabase files are excluded from formatting.
 
+## Test data
+
+Use clearly fictional company names for all automated and manual testing, fixtures, mocks, seed data, demos, screenshots, and test records in every environment, including production. Never use actual company, sponsor, customer, startup, investor, or organization names as test identities. Use dummy names such as `Example Company`, `Demo Sponsor`, or `Test Investor`, with matching dummy slugs and reserved example domains for contact details. This is a standing project rule; see `AGENTS.md`.
+
 ## CSS styling
 
 The app loads `@takeoff-tokyo/ui/css`, then `src/styles/tokens.css`, global typography/layout rules, and component styles. Reuse the library's `--takeoff-*` colors, fonts, borders, and radii. Site typography and layout conventions live in `tokens.css` as `--site-*` variables. Spacing uses a 4px scale in rem (for example, `--site-space-4` is 1rem).
@@ -116,7 +120,8 @@ The buyer initially controls every purchased admission; each QR requires explici
 - Configure the Supabase production Site URL, six-digit OTP email template/expiration, production SMTP, and Brevo verified sender before launch. Test both a new account and an existing account: requesting a code alone must not authenticate, and incorrect, expired, or reused codes must fail. Successful verification must preserve the current ticket selection or pending transfer invitation.
 - Outbox jobs have a five-minute lease, exponential retry delay, and eight attempts. Check `email_outbox where status='failed'` and Cloudflare Worker logs. After fixing configuration, requeue failed messages by resetting `status='pending', attempts=0, available_at=now()`. Delivery is at least once: a crash after Brevo accepts an email but before marking it sent can produce a duplicate email, never duplicate tickets. Transfer secrets are removed from successful jobs.
 - Full Stripe refunds revoke all tickets in the order, including transferred tickets. Partial refunds set the order to `needs_review` and suspend all its tickets. Review the refund in Stripe and determine the affected admissions before manually revoking refunded tickets and reactivating unaffected ones in a privileged transaction. Credentials revoked during suspension must be regenerated via the holder's QR endpoint; do not restore old credentials. Never reset a refunded order to paid or delete its fulfillment history.
-- Refunds, inventory limits, tiers, and resale payments have no self-service UI in v1. No automatic tax configuration is applied. Verify Stripe price tax behavior and actual event pricing before live launch.
+- The website does not allow customers or admins to initiate refunds. Do not add refund buttons, refund creation endpoints, or Stripe refund creation calls. Signed webhooks still reconcile refunds initiated outside the website to keep payment status and ticket access accurate. This is a standing project rule.
+- Inventory limits, tiers, and resale payments have no self-service UI in v1. No automatic tax configuration is applied. Verify Stripe price tax behavior and actual event pricing before live launch.
 
 ## Verification
 
@@ -281,6 +286,8 @@ Event admins can open **Sponsor Invoice** at `/admin/sponsors` to create a spons
 The section uses the existing Supabase JWT/event-admin authorization, `SITE_URL`, `APP_ENV`, `SUPABASE_DB_SCHEMA`, Stripe keys/webhook, and Brevo/outbox configuration. No sponsor-specific passwords or secrets are needed. Local/staging require sandbox keys; Checkout metadata separates events and environments. Public links contain no sign-in requirement and should be shared only with their intended recipients. View logs retain the latest 500 visits in the UI; location comes from Cloudflare, with no IP address stored.
 
 The website-owned migration `supabase/migrations/20261128090000_sponsor_invoices.sql` must be applied **after** the canonical schema migrations. `local:start` and `dev`/`local:web` apply it automatically to the local Docker database after the canonical migrations, using a separate idempotent website migration ledger. `SCHEMA_REPO_DIR` continues to select the canonical schema checkout; no files are written there.
+
+The follow-ups `20261128090001_sponsor_payment_state_fixes.sql` and `20261128090002_sponsor_invoice_reconciliation.sql` replace the sponsor RPC to handle delayed completion/failure webhooks, preserve unresolved review after later payments, and reconcile external refunds across all attempts after failures. The generated bundles and local startup apply all sponsor migrations in order, including on databases where earlier sponsor migrations are already recorded. Rerunning a bundle is safe. The patches take effect for subsequent webhook processing. Invoice states already affected by the old behavior require separate reconciliation against Stripe.
 
 For hosted staging, first apply the canonical staging bundle as documented above, then generate and review the website addition:
 

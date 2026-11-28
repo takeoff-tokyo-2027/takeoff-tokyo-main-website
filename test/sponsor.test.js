@@ -18,8 +18,8 @@ const env = {
   STRIPE_WEBHOOK_SECRET: 'whsec_test',
 };
 const input = {
-  name: 'Acme',
-  slug: 'acme',
+  name: 'Demo Sponsor',
+  slug: 'demo-sponsor',
   amount: 12550,
   currency: 'USD',
   perks: ['Booth'],
@@ -58,7 +58,7 @@ test('sponsor checkout uses server snapshot, branding, minor units, idempotency 
   const attempt = {
     id: attemptId,
     invoice_id: id,
-    sponsor_name: 'Acme',
+    sponsor_name: 'Demo Sponsor',
     amount: 12550,
     currency: 'USD',
     perks: ['Booth'],
@@ -88,13 +88,16 @@ test('sponsor checkout uses server snapshot, branding, minor units, idempotency 
             environment: 'staging',
           });
           assert.equal(options.idempotencyKey, `sponsor:staging:${attemptId}`);
-          assert.equal(data.success_url, 'https://dev.example/thanks-acme?payment=processing');
+          assert.equal(
+            data.success_url,
+            'https://dev.example/thanks-demo-sponsor?payment=processing',
+          );
           return { id: 'cs_sponsor', url: 'https://checkout.stripe.com/sponsor' };
         },
       },
     },
   };
-  const result = await sponsorCheckout(env, stripe, 'acme', {
+  const result = await sponsorCheckout(env, stripe, 'demo-sponsor', {
     name: 'Payer',
     email: attempt.email,
     amount: 1,
@@ -107,7 +110,7 @@ test('sponsor checkout uses server snapshot, branding, minor units, idempotency 
   assert.equal(calls[0].p_data.amount, undefined);
   attempt.checkout_url = result.url;
   assert.deepEqual(
-    await sponsorCheckout(env, {}, 'acme', { name: 'Payer', email: attempt.email }),
+    await sponsorCheckout(env, {}, 'demo-sponsor', { name: 'Payer', email: attempt.email }),
     result,
   );
 });
@@ -132,7 +135,11 @@ test('sponsor admin API requires authentication and delegates role checks to ser
   assert.equal(
     (
       await onRequest({
-        request: request('/sponsors/acme/checkout', {}, { Origin: 'https://foreign.example' }),
+        request: request(
+          '/sponsors/demo-sponsor/checkout',
+          {},
+          { Origin: 'https://foreign.example' },
+        ),
         env,
       })
     ).status,
@@ -141,7 +148,7 @@ test('sponsor admin API requires authentication and delegates role checks to ser
   assert.equal(
     (
       await onRequest({
-        request: request('/sponsors/acme', null, { 'X-Takeoff-Environment': 'local' }),
+        request: request('/sponsors/demo-sponsor', null, { 'X-Takeoff-Environment': 'local' }),
         env,
       })
     ).status,
@@ -151,10 +158,13 @@ test('sponsor admin API requires authentication and delegates role checks to ser
 test('public sponsor reads omit auth and browser-supplied payment state', async (t) => {
   mockFetch(t, async (url, options) => {
     assert.match(String(url), /rpc\/sponsor_command$/);
-    assert.deepEqual(JSON.parse(options.body), { p_action: 'public', p_data: { slug: 'acme' } });
+    assert.deepEqual(JSON.parse(options.body), {
+      p_action: 'public',
+      p_data: { slug: 'demo-sponsor' },
+    });
     return Response.json({ ...input, status: 'pending' });
   });
-  const response = await onRequest({ request: request('/sponsors/acme?paid=1'), env });
+  const response = await onRequest({ request: request('/sponsors/demo-sponsor?paid=1'), env });
   assert.equal((await response.json()).status, 'pending');
 });
 test('signed sponsor webhooks stay separate from ticket fulfillment and ignore other environments', async (t) => {
@@ -219,11 +229,11 @@ test('sponsor email escapes content and renders the paid snapshot using current 
       template: 'sponsor',
       payload: {
         name: '<Payer>',
-        sponsorName: 'Acme & Co',
+        sponsorName: 'Demo Sponsor & Partners',
         amount: 12550,
         currency: 'USD',
         perks: ['<Booth>'],
-        slug: 'acme',
+        slug: 'demo-sponsor',
       },
     },
     env.SITE_URL,
@@ -231,7 +241,7 @@ test('sponsor email escapes content and renders the paid snapshot using current 
   assert.match(result.textContent, /\$125\.50/);
   assert.match(result.htmlContent, /&lt;Payer&gt;/);
   assert.match(result.htmlContent, /&lt;Booth&gt;/);
-  assert.match(result.htmlContent, /https:\/\/dev.example\/thanks-acme/);
+  assert.match(result.htmlContent, /https:\/\/dev.example\/thanks-demo-sponsor/);
   assert.doesNotMatch(result.htmlContent, /Super Office Hours/);
 });
 test('staging sponsor migration maps every table and function to staging schemas', () => {
