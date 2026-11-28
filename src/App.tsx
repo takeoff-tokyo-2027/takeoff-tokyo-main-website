@@ -7,6 +7,7 @@ import { Ticketing } from './ticketing/Ticketing';
 import { AboutSection } from './components/AboutSection';
 import { WhosJoiningSection } from './components/WhosJoiningSection';
 import { NewsletterSection } from './components/NewsletterSection';
+import { SponsorPage } from './ticketing/SponsorPage';
 
 export const App: React.FC = () => {
   const { pathname } = useLocation();
@@ -15,6 +16,8 @@ export const App: React.FC = () => {
   let content;
   if (legalDocument) {
     content = <LegalPage document={legalDocument} />;
+  } else if (pathname.startsWith('/thanks-')) {
+    content = <SponsorPage />;
   } else if (pathname !== '/') {
     content = <Ticketing />;
   } else {

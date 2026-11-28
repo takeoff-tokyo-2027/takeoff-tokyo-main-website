@@ -26,6 +26,7 @@ export function PanelShell({ children, me, email, signOut }: PanelShellProps) {
       ['/admin/crew', 'Crew'],
       ['/admin/ticket-types', 'Tickets & prices'],
       ['/admin/discounts', 'Discounts'],
+      ['/admin/sponsors', 'Sponsor Invoice'],
       ['/admin/check-in', 'Check-in'],
     ];
   }
