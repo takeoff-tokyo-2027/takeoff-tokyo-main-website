@@ -58,7 +58,7 @@ const investors: Company[] = [
     name: 'A-N Partners',
     fullName: 'A-N Partners',
     url: 'https://a-n.vc/',
-    src: '/images/logos/investors/an.png',
+    src: '/images/logos/investors/an2.png',
   },
   {
     name: 'Archetype Ventures',
