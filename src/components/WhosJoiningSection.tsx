@@ -42,6 +42,24 @@ const investors: Company[] = [
     url: 'https://partnersfund.vc/',
     src: '/images/logos/investors/partnersfund.png',
   },
+  {
+    name: 'Headline Asia',
+    fullName: 'Headline Asia',
+    url: 'https://headline.com/funds/asia-early-fund/',
+    src: '/images/logos/investors/headline.png',
+  },
+  {
+    name: 'Anobaka',
+    fullName: 'Anobaka',
+    url: 'https://anobaka.jp/',
+    src: '/images/logos/investors/anobaka.svg',
+  },
+  {
+    name: 'Partners Fund',
+    fullName: 'Partners Fund',
+    url: 'https://partnersfund.vc/',
+    src: '/images/logos/investors/partnersfund.png',
+  },
 ];
 
 export function WhosJoiningSection() {
