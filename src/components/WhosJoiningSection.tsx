@@ -66,6 +66,12 @@ const investors: Company[] = [
     url: 'https://archetype.vc/',
     src: '/images/logos/investors/archetype.png',
   },
+  {
+    name: 'GHOVC',
+    fullName: 'Global Hands-On VC',
+    url: 'https://www.ghovc.com/',
+    src: '/images/logos/investors/archetype.png',
+  },
 ];
 
 export function WhosJoiningSection() {
