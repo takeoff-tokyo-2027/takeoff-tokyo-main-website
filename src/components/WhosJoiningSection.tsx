@@ -70,7 +70,7 @@ const investors: Company[] = [
     name: 'GHOVC',
     fullName: 'Global Hands-On VC',
     url: 'https://www.ghovc.com/',
-    src: '/images/logos/investors/archetype.png',
+    src: '/images/logos/investors/ghovc.png',
   },
 ];
 
