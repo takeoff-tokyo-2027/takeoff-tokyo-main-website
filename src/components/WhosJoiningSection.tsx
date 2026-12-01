@@ -34,12 +34,39 @@ const startups: Company[] = [
     src: '/images/logos/startups/morphra.png',
   },
   {
+    name: 'EveryBaby',
+    fullName: 'EveryBaby',
+    url: 'https://www.every-baby.com',
+    src: '/images/logos/startups/everybaby.png',
+  },
+  {
+    name: 'Sudocut',
+    fullName: 'Sudocut',
+    url: 'https://www.sudocut.com',
+    src: '/images/logos/startups/sudocut.png',
+  },
+  {
+    name: 'Mirai',
+    fullName: 'Mirai',
+    url: 'https://mirai.inc',
+    src: '/images/logos/startups/mirai.png',
+  },
+  {
+    name: 'Packative',
+    fullName: 'Packative',
+    url: 'https://packative.com',
+    src: '/images/logos/startups/packative.svg',
+  },
+  {
     name: 'Modonut',
     fullName: 'Modonut',
     url: 'https://www.modonut.fun/',
     src: '/images/logos/startups/modonut.png',
   },
+<<<<<<< HEAD
 
+=======
+>>>>>>> 572a4aa (logos)
   {
     name: 'Govnoa',
     fullName: 'Govnoa',
