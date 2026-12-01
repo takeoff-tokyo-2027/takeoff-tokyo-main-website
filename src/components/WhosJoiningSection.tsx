@@ -55,10 +55,16 @@ const investors: Company[] = [
     src: '/images/logos/investors/anobaka.svg',
   },
   {
-    name: 'Partners Fund',
-    fullName: 'Partners Fund',
-    url: 'https://partnersfund.vc/',
-    src: '/images/logos/investors/partnersfund.png',
+    name: 'A-N Partners',
+    fullName: 'A-N Partners',
+    url: 'https://a-n.vc/',
+    src: '/images/logos/investors/an.png',
+  },
+  {
+    name: 'Archetype Ventures',
+    fullName: 'Archetype Ventures',
+    url: 'https://archetype.vc/',
+    src: '/images/logos/investors/archetype.png',
   },
 ];
 
