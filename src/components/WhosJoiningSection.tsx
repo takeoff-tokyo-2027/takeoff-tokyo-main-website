@@ -55,7 +55,7 @@ const startups: Company[] = [
     name: 'Packative',
     fullName: 'Packative',
     url: 'https://packative.com',
-    src: '/images/logos/startups/packative.svg',
+    src: '/images/logos/startups/packative.png',
   },
   {
     name: 'Modonut',
