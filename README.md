@@ -12,7 +12,11 @@ The homepage's Who's Joining section is maintained in `src/components/WhosJoinin
 
 Run `bun run lint` for ESLint checks and `bun run format:check` to check Prettier formatting. Use `bun run lint:fix` for automatic lint fixes and `bun run format` to format the code. The commands also work through `npm run`.
 
-The Code quality GitHub Actions workflow runs lint, formatting, the production build, backend tests against two disposable PostgreSQL databases, a Worker runtime check, and browser tests on every push and pull request. Checks report failures without modifying the pushed code. Generated files, local configuration, assets, and the separately maintained Supabase files are excluded from formatting.
+After each branch push, the Code quality GitHub Actions workflow runs Prettier. When files change, the Actions bot adds a formatting commit to the same branch. Run `git pull --ff-only` to pick up that commit before starting your next change. Branch rules must allow the bot to push for this step to succeed.
+
+The workflow checks the resulting commit on branch pushes and the proposed merge on pull requests. It runs lint, formatting checks, the production build, backend tests against two disposable PostgreSQL databases, a Worker runtime check, and browser tests. Generated files, local configuration, assets, and the separately maintained Supabase files are excluded from formatting.
+
+To receive pass and fail emails for your workflow runs, enable **Email** under **System → Actions** in your GitHub notification settings and clear **Only notify for failed workflows**. [GitHub Actions notification settings](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-github-actions-notifications)
 
 ## Test data
 

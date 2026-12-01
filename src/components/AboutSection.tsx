@@ -10,10 +10,14 @@ export const AboutSection: React.FC = () => (
       <div className="about-content">
         <div className="about-copy">
           <p>
-            Started in 2023, Takeoff Tokyo brings together the best founders, investors and companies on the planet. Startups will go head to head in a pitch contest, entrepreneurs and investors will share their experiences on panel discussions.
+            Started in 2023, Takeoff Tokyo brings together the best founders, investors and
+            companies on the planet. Startups will go head to head in a pitch contest, entrepreneurs
+            and investors will share their experiences on panel discussions.
           </p>
           <p>
-            Building great companies starts from the ambition of the founder, but also requires capital and talent. Takeoff Tokyo 2027 edition will bring together 250 investors and 500 startups and aims to create ¥10B of new startup investment. 
+            Building great companies starts from the ambition of the founder, but also requires
+            capital and talent. Takeoff Tokyo 2027 edition will bring together 250 investors and 500
+            startups and aims to create ¥10B of new startup investment.
           </p>
         </div>
         <iframe
