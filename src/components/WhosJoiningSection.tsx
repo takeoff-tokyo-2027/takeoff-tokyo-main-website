@@ -22,6 +22,12 @@ const startups: Company[] = [
     src: '/images/logos/startups/viran.svg',
   },
   {
+    name: 'Supasaito',
+    fullName: 'Supasaito',
+    url: 'https://supasaito.com/',
+    src: '/images/logos/startups/supasaito.png',
+  },
+  {
     name: 'Govnoa',
     fullName: 'Govnoa',
     url: 'https://www.govnoa.co.jp/',
