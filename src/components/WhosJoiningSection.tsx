@@ -85,6 +85,12 @@ const investors: Company[] = [
     src: '/images/logos/investors/partnersfund.png',
   },
   {
+    name: 'Digital Garage',
+    fullName: 'Digital Garage',
+    url: 'https://www.garage.co.jp',
+    src: '/images/logos/investors/dg.png',
+  },
+  {
     name: 'Headline Asia',
     fullName: 'Headline Asia',
     url: 'https://headline.com/funds/asia-early-fund/',
