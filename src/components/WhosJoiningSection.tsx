@@ -28,6 +28,19 @@ const startups: Company[] = [
     src: '/images/logos/startups/supasaito.png',
   },
   {
+    name: 'Morphra',
+    fullName: 'Morphra',
+    url: 'https://morphra.ai/',
+    src: '/images/logos/startups/morphra.png',
+  },
+  {
+    name: 'Modonut',
+    fullName: 'Modonut',
+    url: 'https://www.modonut.fun/',
+    src: '/images/logos/startups/modonut.png',
+  },
+  
+  {
     name: 'Govnoa',
     fullName: 'Govnoa',
     url: 'https://www.govnoa.co.jp/',
