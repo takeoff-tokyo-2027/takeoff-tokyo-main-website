@@ -63,10 +63,6 @@ const startups: Company[] = [
     url: 'https://www.modonut.fun/',
     src: '/images/logos/startups/modonut.png',
   },
-<<<<<<< HEAD
-
-=======
->>>>>>> 572a4aa (logos)
   {
     name: 'Govnoa',
     fullName: 'Govnoa',
