@@ -23,11 +23,7 @@ export function NewsletterSection() {
           />
           {/*
           <p className="newsletter-note">
-<<<<<<< HEAD
-            {/*Subscriptions managed by Substack. Unsubscribe at any time.*/}
-=======
-             Subscriptions managed by Substack. Unsubscribe at any time.
->>>>>>> 58ea367 (newsletter section finetuning)
+            Subscriptions managed by Substack. Unsubscribe at any time.
           </p>
           */}
         </div>
