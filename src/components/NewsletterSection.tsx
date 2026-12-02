@@ -9,8 +9,7 @@ export function NewsletterSection() {
         </h2>
 
         <p className="newsletter-copy">
-          Be the first to hear about speaker announcements, ticket drops, and pitch contest
-          applications for Takeoff Tokyo 2027.
+          Program updates, ticket drops and investor information for Takeoff Tokyo 2027.
         </p>
 
         <div className="newsletter-card">
@@ -23,7 +22,7 @@ export function NewsletterSection() {
             loading="lazy"
           />
           <p className="newsletter-note">
-            Subscriptions are managed by Substack. Unsubscribe at any time.
+            Subscriptions managed by Substack. Unsubscribe at any time.
           </p>
         </div>
       </div>
