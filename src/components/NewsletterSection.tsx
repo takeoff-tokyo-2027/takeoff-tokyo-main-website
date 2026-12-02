@@ -22,7 +22,7 @@ export function NewsletterSection() {
             loading="lazy"
           />
           <p className="newsletter-note">
-             {/*Subscriptions managed by Substack. Unsubscribe at any time.*/}
+            {/*Subscriptions managed by Substack. Unsubscribe at any time.*/}
           </p>
         </div>
       </div>
