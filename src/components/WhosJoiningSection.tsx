@@ -75,6 +75,12 @@ const startups: Company[] = [
     url: 'https://www.baseandpowercity.com/',
     src: '/images/logos/startups/baseandpower.png',
   },
+  {
+    name: 'Pioneerwork',
+    fullName: 'Pioneerwork',
+    url: 'https://www.pioneerwork.co/',
+    src: '/images/logos/startups/pioneerwork.png',
+  },
 ];
 
 const investors: Company[] = [
