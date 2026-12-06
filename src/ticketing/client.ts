@@ -18,6 +18,11 @@ export class ApiError extends Error {
     message: string,
     public status: number,
     public code?: string,
+    public details?: {
+      field_errors?: { path: string; code: string }[];
+      masked_email?: string;
+      line?: string;
+    },
   ) {
     super(message);
   }
@@ -41,12 +46,25 @@ export async function api<T>(path: string, method = 'GET', data?: unknown): Prom
     throw new Error('Ticketing API unavailable. Please try again later.');
   }
   if (!response.ok)
-    throw new ApiError(result.error || 'Request failed', response.status, result.code);
+    throw new ApiError(
+      result.error || 'Request failed',
+      response.status,
+      result.code,
+      result.details,
+    );
   return result;
 }
 export interface Catalog {
+  flowVersion?: number;
   salesEnabled: boolean;
-  types: { code: string; label: string; amount: number; currency: string }[];
+  types: {
+    code: string;
+    label: string;
+    amount: number;
+    currency: string;
+    remaining?: number;
+    orgTypes?: string[];
+  }[];
   sectors: { code: string; label: string }[];
   currencies: { code: string; decimals: number }[];
 }
@@ -58,6 +76,7 @@ export interface Attendee {
 }
 export type Profile = Record<string, string | number | boolean | null | string[]>;
 export interface Ticket {
+  flowVersion?: number;
   id: string;
   type: string;
   label: string;

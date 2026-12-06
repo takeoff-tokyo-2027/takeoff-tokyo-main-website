@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { HeroVideo } from './components/HeroVideo';
 import { Footer } from './components/Footer';
 import { LegalPage, legalRoutes } from './pages/LegalPage';
+import { ManagedTickets } from './ticketing/ManagedTickets';
 import { Ticketing } from './ticketing/Ticketing';
 import { AboutSection } from './components/AboutSection';
 import { WhosJoiningSection } from './components/WhosJoiningSection';
@@ -18,6 +19,8 @@ export const App: React.FC = () => {
     content = <LegalPage document={legalDocument} />;
   } else if (pathname.startsWith('/thanks-')) {
     content = <SponsorPage />;
+  } else if (pathname === '/claim' || pathname === '/account/managed') {
+    content = <ManagedTickets key={pathname} invitation={pathname === '/claim'} />;
   } else if (pathname !== '/') {
     content = <Ticketing />;
   } else {

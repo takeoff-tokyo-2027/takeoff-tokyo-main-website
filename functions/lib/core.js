@@ -1,10 +1,11 @@
 import { databaseSchema } from './environment.js';
 export const EVENT = 'takeoff-tokyo-2027';
 export class HttpError extends Error {
-  constructor(status, message, code) {
+  constructor(status, message, code, details) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 export function required(env, key) {
@@ -41,6 +42,28 @@ export async function rpc(env, name, args = {}) {
   }
   if (!res.ok) {
     const code = data?.code;
+    if (code === 'P0001' && /^[A-Z][A-Z_]+$/.test(data.message)) {
+      let details;
+      try {
+        details = JSON.parse(data.details || 'null') || undefined;
+      } catch {
+        /* Legacy details are plain text. */
+      }
+      const status =
+        {
+          FORBIDDEN: 403,
+          EMAIL_NOT_VERIFIED: 401,
+          NOT_FOUND: 404,
+          RATE_LIMITED: 429,
+          INVITE_INVALID: 404,
+        }[data.message] || 409;
+      throw new HttpError(
+        status,
+        data.message.toLowerCase().replaceAll('_', ' '),
+        data.message,
+        details,
+      );
+    }
     const status =
       code === '42501'
         ? 403
@@ -68,21 +91,22 @@ export async function rpc(env, name, args = {}) {
 export async function authenticate(env, request) {
   databaseSchema(env);
   const token = request.headers.get('Authorization');
-  if (!token?.startsWith('Bearer ')) throw new HttpError(401, 'Please sign in');
+  if (!token?.startsWith('Bearer ')) throw new HttpError(401, 'Please sign in', 'UNAUTHENTICATED');
   const res = await fetch(`${required(env, 'SUPABASE_URL')}/auth/v1/user`, {
     headers: { apikey: required(env, 'SUPABASE_SERVICE_ROLE_KEY'), Authorization: token },
   });
-  if (!res.ok) throw new HttpError(401, 'Your sign-in expired. Please sign in again.');
+  if (!res.ok)
+    throw new HttpError(401, 'Your sign-in expired. Please sign in again.', 'UNAUTHENTICATED');
   const user = await res.json();
   if (!user.id || !user.email_confirmed_at)
-    throw new HttpError(401, 'Verify your email before continuing');
+    throw new HttpError(401, 'Verify your email before continuing', 'EMAIL_NOT_VERIFIED');
   return user;
 }
-export async function body(request) {
-  if (Number(request.headers.get('Content-Length') || 0) > 20000)
+export async function body(request, limit = 20000) {
+  if (Number(request.headers.get('Content-Length') || 0) > limit)
     throw new HttpError(413, 'Request too large');
   const raw = await request.text();
-  if (raw.length > 20000) throw new HttpError(413, 'Request too large');
+  if (raw.length > limit) throw new HttpError(413, 'Request too large');
   try {
     const data = JSON.parse(raw);
     if (!data || Array.isArray(data) || typeof data !== 'object') throw 0;

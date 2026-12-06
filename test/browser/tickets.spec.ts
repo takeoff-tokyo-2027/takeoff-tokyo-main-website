@@ -192,3 +192,45 @@ test('catalog errors show a retry action and no fabricated prices', async ({ pag
   await expect(page.locator('.ticket-offer__price strong').first()).toHaveText('¥4,200');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('T-S09-28 invalid invitation hides all event and recipient details', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/ticket-flow/open', (route) =>
+    route.fulfill({
+      status: 404,
+      json: {
+        error: 'This link is no longer valid. Contact the person who sent it.',
+        code: 'INVITE_INVALID',
+      },
+    }),
+  );
+  await page.goto('/claim#' + 'ab'.repeat(32));
+  await expect(page.getByRole('alert')).toHaveText(
+    'This link is no longer valid. Contact the person who sent it.',
+  );
+  await expect(page.getByRole('button', { name: 'Confirm decline' })).toHaveCount(0);
+});
+
+test('T-S10-01 decline requires explicit confirmation before returning a ticket', async ({
+  page,
+}) => {
+  await setup(page);
+  const token = 'ab'.repeat(32);
+  await page.route('**/api/ticket-flow/open', (route) =>
+    route.fulfill({ json: { event: 'Test Conference', sender: 'Test Buyer', type: 'Startup' } }),
+  );
+  let declined = 0;
+  await page.route('**/api/ticket-flow/decline', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ token, confirmed: true });
+    declined++;
+    return route.fulfill({ json: { saved: true } });
+  });
+  await page.goto('/claim?decline=1#' + token);
+  await expect(page.getByText('Decline this invitation?')).toBeVisible();
+  expect(declined).toBe(0);
+  await page.getByRole('button', { name: 'Keep invitation' }).click();
+  await page.getByRole('button', { name: 'This isn’t for me' }).click();
+  await page.getByRole('button', { name: 'Confirm decline' }).click();
+  await expect(page.getByText('Invitation declined.')).toBeVisible();
+  expect(declined).toBe(1);
+});

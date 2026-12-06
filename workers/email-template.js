@@ -16,7 +16,7 @@ function escape(value) {
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 }
-export function renderEmail({ title, message, action, url, code, note, imageUrl }) {
+export function renderEmail({ title, message, action, url, code, note, imageUrl, declineUrl }) {
   const c = colors;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"><title>${escape(title)}</title></head>
@@ -30,6 +30,7 @@ export function renderEmail({ title, message, action, url, code, note, imageUrl 
 <p style="margin:0;color:${c.secondary};font-size:16px;line-height:1.6">${escape(message)}</p>
 ${code ? `<div style="margin:28px 0;padding:24px 12px;background:${c.canvas};border:1px solid ${c.border};border-radius:12px;text-align:center;color:${c.cyan};font-size:36px;line-height:1.4;letter-spacing:8px;font-weight:700">${escape(code)}</div>` : ''}
 ${action && url ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:28px 0"><tr><td bgcolor="${c.cyan}" style="background:${c.cyan};border-radius:999px;text-align:center"><a href="${escape(url)}" style="display:inline-block;padding:16px 24px;color:${c.canvas};font-family:${font};font-size:16px;line-height:1.25;font-weight:700;text-decoration:none">${escape(action)}</a></td></tr></table>` : ''}
+${declineUrl ? `<p><a href="${escape(declineUrl)}" style="color:${c.cyan}">This invitation isn’t for me</a></p>` : ''}
 ${note ? `<p style="margin:20px 0 0;color:${c.muted};font-size:14px;line-height:1.6">${escape(note)}</p>` : ''}
 </td></tr>
 <tr><td style="padding:24px 0 0;color:${c.muted};font-size:13px;line-height:1.6">March 17–18, 2027</td></tr>
