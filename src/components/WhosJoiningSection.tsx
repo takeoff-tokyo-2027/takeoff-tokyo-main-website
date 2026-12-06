@@ -126,6 +126,24 @@ const investors: Company[] = [
     url: 'https://www.ghovc.com/',
     src: '/images/logos/investors/ghovc.png',
   },
+  {
+    name: 'Simsan Ventures',
+    fullName: 'Simsan Ventures',
+    url: 'https://www.simsan.vc/',
+    src: '/images/logos/investors/simsan.png',
+  },
+  {
+    name: 'Artemis Ventures',
+    fullName: 'Artemis Ventures',
+    url: 'https://www.artemis.vc/',
+    src: '/images/logos/investors/artemis.png',
+  },
+  {
+    name: '3P Ventures',
+    fullName: '3P Ventures',
+    url: 'https://www.3pventures.com/',
+    src: '/images/logos/investors/3p.png',
+  },
 ];
 
 export function WhosJoiningSection() {
