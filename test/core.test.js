@@ -15,10 +15,8 @@ import { onRequest } from '../functions/api/[[path]].js';
 test('checkout rejects private tickets, manipulated quantities and missing names', () => {
   const base = { name: 'Buyer', qty: { startup: 2, investor: 3 }, requestKey: crypto.randomUUID() };
   assert.deepEqual(checkoutInput(base), base);
-  assert.deepEqual(checkoutInput({ ...base, qty: { general_admission: 2 } }).qty, {
-    general_admission: 2,
-  });
   for (const qty of [
+    { general_admission: 1 },
     { crew: 1 },
     { 'bad-code': 1 },
     { startup: 1.5 },

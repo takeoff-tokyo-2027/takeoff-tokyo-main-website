@@ -61,19 +61,3 @@ async function namedTicketPrice(stripe, envName, id, label, amount, operationId)
     { idempotencyKey: `ticket-price:${operationId}:${productId}` },
   );
 }
-
-export async function editTicketCatalog(getStripe, save, id, input, envName) {
-  const edit = { ...input, id };
-  const result = await save(edit);
-  if (!result.replacesPrice) return result;
-  // Create the replacement before atomically publishing the new label and price.
-  const price = await namedTicketPrice(
-    getStripe(),
-    envName,
-    id,
-    input.label,
-    result.amount,
-    result.replacesPrice,
-  );
-  return save({ ...edit, previousPrice: result.replacesPrice, stripePriceId: price.id });
-}

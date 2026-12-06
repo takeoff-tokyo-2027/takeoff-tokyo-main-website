@@ -50,7 +50,10 @@ const row = {
 };
 function mockFetch(t, handler) {
   const original = globalThis.fetch;
-  globalThis.fetch = handler;
+  globalThis.fetch = (url, options) =>
+    String(url).endsWith('/rest/v1/rpc/due_ticket_checkouts')
+      ? Promise.resolve(Response.json([]))
+      : handler(url, options);
   t.after(() => {
     globalThis.fetch = original;
   });

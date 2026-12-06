@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { flow, failureText, type Forms, type Answers, Questions } from './EventProfile';
 interface Membership {
   id: string;
@@ -19,18 +19,22 @@ export function OrgMemberships({ forms }: { forms: Forms }) {
     [editing, setEditing] = useState(false),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const selection = useRef(0);
   async function show(o: Membership) {
+    const current = ++selection.current;
+    setDetail(null);
     setError('');
     setOrg(o);
     setEditing(false);
     try {
-      setDetail(await flow<Detail>('members', { id: o.id }));
+      const response = await flow<Detail>('members', { id: o.id });
+      if (current === selection.current) setDetail(response);
     } catch (e) {
-      setError(failureText(e));
+      if (current === selection.current) setError(failureText(e));
     }
   }
   async function update(fn: () => Promise<unknown>) {
-    if (!org || busy) return;
+    if (!org || !detail || busy) return;
     setBusy(true);
     try {
       await fn();
@@ -59,7 +63,9 @@ export function OrgMemberships({ forms }: { forms: Forms }) {
               <p key={o.id}>
                 {o.name} · {o.role}{' '}
                 {o.role === 'ADMIN' && (
-                  <button onClick={() => show(o)}>Manage members and profile</button>
+                  <button disabled={busy} onClick={() => show(o)}>
+                    Manage members and profile
+                  </button>
                 )}
               </p>
             ))

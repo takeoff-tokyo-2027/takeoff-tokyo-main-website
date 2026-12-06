@@ -38,7 +38,7 @@ export const CheckoutLink = z.object({ url: z.string() });
 
 const identifier = z.uuid();
 const keyed = { requestKey: identifier };
-const typeCode = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
+export const PublicTicketType = z.enum(['startup', 'investor']);
 const answers = z.record(
   z.string(),
   z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.string())]),
@@ -67,8 +67,8 @@ const assignment = z.object({
 const draft = z.object({
   ...profile,
   attending: z.boolean(),
-  own_type: typeCode.optional(),
-  assignments: z.array(assignment.extend({ type: typeCode })).max(50),
+  own_type: PublicTicketType.optional(),
+  assignments: z.array(assignment.extend({ type: PublicTicketType })).max(50),
   billing: z
     .object({
       name: z.string().optional(),
@@ -82,7 +82,7 @@ export const FlowInputs = {
   reserve: z.object({
     ...keyed,
     name: z.string().trim().min(1).max(200),
-    qty: z.record(typeCode, z.int()),
+    qty: z.partialRecord(PublicTicketType, z.int()),
     discountCode: z.string().max(40).optional(),
   }),
   submit: z.object({ ...keyed, id: identifier, draft }),
@@ -111,11 +111,16 @@ export const FlowInputs = {
     operation: z.enum(['remove', 'restore', 'promote', 'demote']),
   }),
   organizations: z.object({
-    type: typeCode,
+    type: PublicTicketType,
     search: z.string().max(200).optional(),
     website: z.string().max(2048).optional(),
   }),
-  org: z.object({ ...keyed, org: organization, org_answers: answers.optional(), type: typeCode }),
+  org: z.object({
+    ...keyed,
+    org: organization,
+    org_answers: answers.optional(),
+    type: PublicTicketType,
+  }),
   open: z.object({ token }),
   context: z.object({ token }),
   decline: z.object({ token, confirmed: z.literal(true) }),

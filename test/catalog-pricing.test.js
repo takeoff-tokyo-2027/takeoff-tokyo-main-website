@@ -1,15 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  applyTicketPrice,
-  editTicketCatalog,
-  editTicketInput,
-  priceInput,
-} from '../functions/lib/catalog-pricing.js';
+import { applyTicketPrice, editTicketInput, priceInput } from '../functions/lib/catalog-pricing.js';
 const id = crypto.randomUUID(),
   key = crypto.randomUUID();
 test('price changes require valid JPY amounts and catalog edits require availability', () => {
-  assert.throws(() => editTicketInput({ label: 'General', publicPurchase: 'true' }));
+  assert.throws(() => editTicketInput({ label: 'Startup', publicPurchase: 'true' }));
   for (const amount of [0, 1, 49, -1, 10.5, '500', 100000000])
     assert.throws(() => priceInput({ amount, requestKey: key }));
   assert.equal(priceInput({ amount: 500, requestKey: key }).amount, 500);
@@ -62,7 +57,7 @@ test('new price uses an environment-specific product and a stable idempotency ke
   };
   const command = async (action, data) => {
     if (action === 'price:prepare')
-      return { id: operation, amount: 500, label: 'General', status: 'pending' };
+      return { id: operation, amount: 500, label: 'Startup', status: 'pending' };
     assert.equal(action, 'price:commit');
     assert.equal(data.stripePriceId, 'price_test');
     return { applied: true };
@@ -87,42 +82,6 @@ test('new price uses an environment-specific product and a stable idempotency ke
       ),
     { status: 409 },
   );
-});
-
-test('a priced rename prepares a matching product before publishing the catalog edit', async () => {
-  const edits = [];
-  const products = [];
-  const prices = [];
-  const stripe = {
-    products: {
-      retrieve: async () => {
-        throw Object.assign(Error(), { statusCode: 404 });
-      },
-      create: async (product) => {
-        products.push(product);
-        return { ...product, active: true };
-      },
-    },
-    prices: {
-      create: async (price) => {
-        prices.push(price);
-        return { id: 'price_new' };
-      },
-    },
-  };
-  const save = async (data) => {
-    edits.push(data);
-    return data.previousPrice ? { saved: true } : { replacesPrice: key, amount: 3000 };
-  };
-  const edit = { label: 'Demo Admission', publicPurchase: true };
-  assert.deepEqual(await editTicketCatalog(() => stripe, save, id, edit, 'local'), { saved: true });
-  assert.deepEqual(edits, [
-    { ...edit, id },
-    { ...edit, id, previousPrice: key, stripePriceId: 'price_new' },
-  ]);
-  assert.equal(products[0].name, edit.label);
-  assert.equal(prices[0].product, products[0].id);
-  assert.equal(prices[0].unit_amount, 3000);
 });
 
 test('private pricing handler verifies the caller and environment before publishing a price', async (t) => {

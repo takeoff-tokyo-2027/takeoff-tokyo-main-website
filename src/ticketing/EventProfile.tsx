@@ -327,7 +327,15 @@ export function HolderProfile({
                 Organization type
                 <select
                   value={value.org.kind}
-                  onChange={(e) => update({ org: { ...value.org!, kind: e.target.value } })}
+                  onChange={(e) =>
+                    update({
+                      org: { ...value.org!, kind: e.target.value },
+                      org_answers:
+                        (value.org?.kind === 'STARTUP') === (e.target.value === 'STARTUP')
+                          ? value.org_answers
+                          : {},
+                    })
+                  }
                 >
                   {orgTypes.map((k) => (
                     <option key={k}>{k}</option>

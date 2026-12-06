@@ -50,7 +50,7 @@ export function ReceiptConfirmation({ id, onPaid }: { id: string; onPaid: () => 
         const result = await flow<Receipt>('receipt', { id });
         if (!active) return;
         setReceipt(result);
-        if (result.status === 'pending') timer = setTimeout(read, 2500);
+        if (['pending', 'confirming'].includes(result.status)) timer = setTimeout(read, 2500);
         else if (result.status === 'paid') onPaid();
       } catch (e) {
         if (active) setError(failureText(e));
@@ -86,7 +86,7 @@ export function ReceiptConfirmation({ id, onPaid }: { id: string; onPaid: () => 
       </section>
     );
   }
-  if (!receipt || receipt.status === 'pending')
+  if (!receipt || ['pending', 'confirming'].includes(receipt.status))
     return <p role="status">Awaiting payment confirmation.</p>;
   if (receipt.status === 'needs_review')
     return (

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { onRequest } from '../functions/api/[[path]].js';
 import { parseCsv, csvUpload } from '../functions/lib/bulk-assignment.js';
+import { reconcileTicketSession } from '../functions/lib/ticket-sessions.js';
 import { emailContent } from '../workers/email-outbox.js';
 import { verifyTicketCode } from '../functions/lib/sign-in.js';
 const env = {
@@ -114,7 +115,7 @@ test('T-S12-04..14 CSV headers, quoted values, limits, UTF-8 and Shift_JIS', asy
       suggested_org_name: '',
     },
   ]);
-  const header = 'email,ticket_type,name\na@example.test,general,';
+  const header = 'email,ticket_type,name\na@example.test,startup,';
   assert.equal(
     parseCsv(Uint8Array.from([...bytes(header), 0x8e, 0x52, 0x93, 0x63]))[0].name,
     '山田',
@@ -123,7 +124,7 @@ test('T-S12-04..14 CSV headers, quoted values, limits, UTF-8 and Shift_JIS', asy
     [bytes('email,name\nx,y'), 'CSV_MISSING_COLUMN'],
     [bytes('email,ticket_type'), 'CSV_EMPTY'],
     [new Uint8Array(1000001), 'CSV_TOO_LARGE'],
-    [bytes('email,ticket_type\n' + 'a@b.test,general\n'.repeat(1001)), 'CSV_TOO_LARGE'],
+    [bytes('email,ticket_type\n' + 'a@b.test,startup\n'.repeat(1001)), 'CSV_TOO_LARGE'],
     [Uint8Array.of(255, 254, 97, 0), 'CSV_ENCODING_UNSUPPORTED'],
   ]) {
     assert.throws(() => parseCsv(content), { code });
@@ -206,4 +207,157 @@ test('a zero-total submitted draft uses the settlement RPC and returns its recei
     });
   }
   assert.equal(settlements, 1);
+});
+
+test('a verification outage restores the reserved attempt while a rejected OTP consumes it', async (t) => {
+  const generation = crypto.randomUUID();
+  let provider,
+    releases = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/verify')) return provider();
+    if (url.endsWith('/ticket_verification_attempt')) return Response.json(generation);
+    assert.ok(url.endsWith('/release_ticket_verification_attempt'));
+    assert.deepEqual(JSON.parse(options.body), {
+      p_email: 'buyer@example.test',
+      p_generation: generation,
+    });
+    releases++;
+    return new Response(null, { status: 204 });
+  });
+  const verify = () =>
+    verifyTicketCode(env, { email: 'buyer@example.test', code: '123456', purpose: 'checkout' });
+  provider = () => Response.json({ error_code: 'otp_expired' }, { status: 403 });
+  await assert.rejects(verify, { status: 400, code: 'VERIFICATION_INVALID' });
+  assert.equal(releases, 0);
+  for (const status of [429, 503]) {
+    provider = () => new Response(null, { status });
+    await assert.rejects(verify, { status });
+  }
+  provider = () => {
+    throw new TypeError('Network failure');
+  };
+  await assert.rejects(verify, { status: 503 });
+  assert.equal(releases, 3);
+});
+
+test('staff review notifications retain the external review instructions without a buyer link', () => {
+  const content = emailContent(
+    {
+      template: 'staff_payment_review',
+      payload: { order: 'sample', amount: 5000, currency: 'JPY' },
+    },
+    env.SITE_URL,
+  );
+  for (const body of [content.textContent, content.htmlContent]) {
+    assert.match(body, /Review the payment in Stripe/);
+    assert.doesNotMatch(body, /View tickets|\/account\/managed/);
+  }
+});
+
+test('overdue Stripe sessions are closed or settled according to the provider outcome', async (t) => {
+  const base = {
+    id: 'cs_sample',
+    livemode: false,
+    client_reference_id: 'sample',
+    metadata: {
+      order_id: 'sample',
+      draft_version: 'draft',
+      flow_version: '2',
+      environment: 'local',
+      event_slug: 'takeoff-tokyo-2027',
+    },
+    amount_total: 5000,
+    currency: 'jpy',
+  };
+  const recorded = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.ok(url.endsWith('/process_stripe_event'));
+    recorded.push(JSON.parse(options.body).p_data);
+    return Response.json({ processed: true });
+  });
+  const order = { order_id: 'sample', session_id: base.id };
+  for (const status of ['expired', 'paid', 'unpaid']) {
+    let reads = 0;
+    const sessions = {
+      async retrieve() {
+        reads++;
+        return {
+          ...base,
+          status: reads === 1 ? 'open' : 'complete',
+          payment_status: reads === 1 ? 'unpaid' : status,
+        };
+      },
+      async expire() {
+        if (status !== 'expired') throw new Error('Checkout completed before expiry');
+        return { ...base, status: 'expired', payment_status: 'unpaid' };
+      },
+    };
+    await reconcileTicketSession(env, sessions, order);
+    assert.equal(
+      recorded.at(-1).type,
+      status === 'expired' ? 'checkout.session.expired' : 'checkout.session.completed',
+    );
+    assert.equal(recorded.at(-1).paymentStatus, status === 'paid' ? 'paid' : 'unpaid');
+  }
+  const unavailable = {
+    retrieve: async () => ({ ...base, status: 'open' }),
+    expire: async () => {
+      throw new Error('Provider unavailable');
+    },
+  };
+  await assert.rejects(
+    () => reconcileTicketSession(env, unavailable, order),
+    /Provider unavailable/,
+  );
+  await assert.rejects(
+    () => reconcileTicketSession(env, unavailable, { ...order, order_id: 'different' }),
+    /mismatch/,
+  );
+  assert.equal(recorded.length, 3);
+});
+
+test('versioned checkout sends the database expiry to Stripe and only returns the linked session', async (t) => {
+  const buyer = crypto.randomUUID(),
+    id = crypto.randomUUID(),
+    draftVersion = crypto.randomUUID();
+  const expiry = '2027-01-10T00:46:00Z';
+  let linked = false;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/v1/user')
+      return Response.json({ id: buyer, email_confirmed_at: '2027-01-10' });
+    if (path === '/v1/checkout/sessions') {
+      const data = new URLSearchParams(options.body);
+      assert.equal(data.get('expires_at'), String(Date.parse(expiry) / 1000));
+      assert.equal(data.get('metadata[draft_version]'), draftVersion);
+      return Response.json({ id: 'cs_example', url: 'https://checkout.example.test/session' });
+    }
+    const input = JSON.parse(options.body);
+    assert.ok(path.endsWith('/ticket_flow'));
+    if (input.p_action === 'payment')
+      return Response.json({
+        id,
+        buyer_id: buyer,
+        status: 'pending',
+        stripe_expires_at: expiry,
+        total_amount: 5000,
+        buyer_email: 'buyer@example.test',
+        items: [{ stripe_price_id: 'price_sample', quantity: 1 }],
+      });
+    assert.equal(input.p_action, 'link');
+    assert.equal(input.p_data.sessionId, 'cs_example');
+    linked = true;
+    return Response.json({ saved: true });
+  });
+  const res = await onRequest({
+    env: { ...env, STRIPE_SECRET_KEY: 'sk_test_example' },
+    request: new Request(env.SITE_URL + '/api/ticket-flow/payment', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer session' },
+      body: JSON.stringify({ id, draftVersion }),
+    }),
+  });
+  assert.equal(res.status, 200);
+  assert.ok(linked);
+  assert.equal((await res.json()).url, 'https://checkout.example.test/session');
 });

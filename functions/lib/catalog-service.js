@@ -1,12 +1,7 @@
 import { stripeClient } from './stripe-client.js';
 import { HttpError, authenticate, body, json, rpc, uuid } from './core.js';
 import { environment } from './environment.js';
-import {
-  applyTicketPrice,
-  editTicketCatalog,
-  editTicketInput,
-  priceInput,
-} from './catalog-pricing.js';
+import { applyTicketPrice, editTicketInput, priceInput } from './catalog-pricing.js';
 
 // Only the named service binding exposes this handler. Its database commands
 // check the verified caller's event role before returning a price to publish.
@@ -31,9 +26,10 @@ export async function catalogRequest(request, env) {
           : rpc(env, 'ticket_catalog_admin', { p_user: user.id, p_action: action, p_data: input });
       return json(await applyTicketPrice(getStripe, command, id, priceInput(data), stage));
     }
-    const save = (input) =>
-      rpc(env, 'save_ticket_catalog_edit', { p_user: user.id, p_data: input });
-    return json(await editTicketCatalog(getStripe, save, id, editTicketInput(data), stage));
+    const input = editTicketInput(data);
+    return json(
+      await rpc(env, 'save_ticket_catalog_edit', { p_user: user.id, p_data: { id, ...input } }),
+    );
   } catch (error) {
     if (error instanceof HttpError) return json({ error: error.message }, error.status);
     console.error('Ticket price change failed', error.name);

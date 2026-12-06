@@ -94,13 +94,16 @@ function download(header: string[], rows: Record<string, unknown>[], filename: s
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function BulkUpload({ orders, refresh }: { orders: string[]; refresh: () => Promise<void> }) {
-  const [order, setOrder] = useState(orders[0]),
+  const [selectedOrder, setOrder] = useState(''),
     [job, setJob] = useState<BulkJob | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const order = orders.includes(selectedOrder) || job ? selectedOrder : orders[0];
+  if (!orders.length && !job) return null;
   const columns = ['email', 'ticket_type', 'name', 'suggested_org_name'];
   async function upload(file: File) {
     setBusy(true);
+    setOrder(order);
     setJob(null);
     setError('');
     try {
@@ -147,13 +150,14 @@ function BulkUpload({ orders, refresh }: { orders: string[]; refresh: () => Prom
         <label>
           Order
           <select
+            disabled={busy || !orders.length}
             value={order}
             onChange={(e) => {
               setOrder(e.target.value);
               setJob(null);
             }}
           >
-            {orders.map((o) => (
+            {(job && !orders.includes(order) ? [order, ...orders] : orders).map((o) => (
               <option key={o}>{o}</option>
             ))}
           </select>
@@ -162,7 +166,7 @@ function BulkUpload({ orders, refresh }: { orders: string[]; refresh: () => Prom
           aria-label="Recipient CSV"
           type="file"
           accept=".csv,text/csv"
-          disabled={busy}
+          disabled={busy || !orders.includes(order)}
           onChange={(e) => {
             if (e.target.files?.[0]) void upload(e.target.files[0]);
           }}
@@ -326,11 +330,12 @@ function AccountContent({
         ...data,
         requestKey: request.current.key,
       });
+      request.current = { value: '', key: '' };
       if (invitation || action === 'self') setDone(result.id);
       else {
-        await refresh();
         setSelection(null);
         setEmail('');
+        await refresh();
       }
     } catch (e) {
       setFields(fieldMessages(e));
@@ -355,7 +360,6 @@ function AccountContent({
           {error}
         </p>
       )}
-      {invitation && <button onClick={() => auth!.auth.signOut()}>Switch account</button>}
       {!forms && !error && <p>Loading…</p>}
       {context?.holdsTicket ? (
         <p>You already have a ticket for {forms?.event}.</p>
@@ -467,14 +471,16 @@ function AccountContent({
               </article>
             ))}
           {!dashboard.tickets.length && <p>No tickets to manage yet.</p>}
-          {dashboard.tickets.some((t) => t.managed && t.actions.includes('assign')) && (
-            <BulkUpload
-              orders={Array.from(
-                new Set(dashboard.tickets.filter((t) => t.managed).map((t) => t.order_id)),
-              )}
-              refresh={refresh}
-            />
-          )}
+          <BulkUpload
+            orders={Array.from(
+              new Set(
+                dashboard.tickets
+                  .filter((t) => t.managed && t.actions.includes('assign'))
+                  .map((t) => t.order_id),
+              ),
+            )}
+            refresh={refresh}
+          />
         </>
       )}
     </>
@@ -484,6 +490,7 @@ export function ManagedTickets({ invitation = false }: { invitation?: boolean })
   const [token] = useState(() => location.hash.slice(1)),
     [session, setSession] = useState<Session | null>(null),
     [ready, setReady] = useState(false);
+  const [switchError, setSwitchError] = useState('');
   const [info, setInfo] = useState<InviteInfo | null>(null),
     [error, setError] = useState(''),
     [decline, setDecline] = useState(new URLSearchParams(location.search).has('decline')),
@@ -492,6 +499,7 @@ export function ManagedTickets({ invitation = false }: { invitation?: boolean })
     if (!auth) return;
     const { data } = auth.auth.onAuthStateChange((_e, s) => {
       setSession(s);
+      if (s) setSwitchError('');
       setReady(true);
     });
     return () => data.subscription.unsubscribe();
@@ -527,6 +535,27 @@ export function ManagedTickets({ invitation = false }: { invitation?: boolean })
                 {info.sender} sent you a {info.type} ticket.
               </p>
             </>
+          )}
+          {invitation && session && (
+            <button
+              onClick={async () => {
+                setSwitchError('');
+                try {
+                  const { error } = await auth!.auth.signOut({ scope: 'local' });
+                  if (error) throw error;
+                } catch (e) {
+                  setSwitchError(failureText(e));
+                }
+              }}
+            >
+              Switch account
+            </button>
+          )}
+          {switchError && (
+            <p role="alert">
+              {!session && 'Signed out on this device. '}
+              {switchError}
+            </p>
           )}
           {!auth ? (
             <p>Ticketing unavailable.</p>

@@ -93,7 +93,10 @@ test('Worker passes staging bindings to the public catalog RPC', async (t) => {
     assert.equal(options.headers['Content-Profile'], 'staging');
     assert.equal(options.headers.apikey, 'test-service-key');
     assert.equal(JSON.parse(options.body).p_action, 'catalog');
-    return Response.json({ salesOpen: false, tickets: [] });
+    return Response.json({
+      salesEnabled: false,
+      types: ['crew', 'startup', 'general', 'investor'].map((code) => ({ code })),
+    });
   };
   const response = await worker.fetch(new Request('https://dev.example/api/ticket-types'), {
     APP_ENV: 'staging',
@@ -102,7 +105,10 @@ test('Worker passes staging bindings to the public catalog RPC', async (t) => {
     SUPABASE_SERVICE_ROLE_KEY: 'test-service-key',
   });
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).salesOpen, false);
+  assert.deepEqual(await response.json(), {
+    salesEnabled: false,
+    types: [{ code: 'startup' }, { code: 'investor' }],
+  });
 });
 
 test('Workers Builds derives the frontend environment from its CI branch', () => {

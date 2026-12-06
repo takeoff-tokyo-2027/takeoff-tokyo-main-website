@@ -129,6 +129,7 @@ export function Ticketing({
   const [awaitingPayment, setAwaitingPayment] = useState(false);
   const [checkoutRestart, setCheckoutRestart] = useState<CheckoutRecovery | null>(null);
   const [savedSelection] = useState(savedCheckoutSelection);
+  const [legacyRequest, setLegacyRequest] = useState(readCheckoutRequest);
   const [qty, setQty] = useState<Record<string, number>>(
     savedSelection?.qty || { startup: 0, investor: 0 },
   );
@@ -505,7 +506,35 @@ export function Ticketing({
             )}
             {view === 'buy' &&
               catalog?.flowVersion === 2 &&
-              (catalog.salesEnabled ? (
+              (legacyRequest && savedSelection ? (
+                <section>
+                  <h2>Resume your previous checkout</h2>
+                  <p>{savedSelection.email}</p>
+                  <TakeoffButton
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        const { url } = await api<{ url: string }>('/create-checkout', 'POST', {
+                          ...savedSelection,
+                          requestKey: legacyRequest.key,
+                        });
+                        window.location.assign(url);
+                      })
+                    }
+                  >
+                    Resume payment
+                  </TakeoffButton>
+                  <TakeoffButton
+                    disabled={busy}
+                    onClick={() => {
+                      setLegacyRequest(null);
+                      setError('');
+                    }}
+                  >
+                    Start a new checkout
+                  </TakeoffButton>
+                </section>
+              ) : catalog.salesEnabled ? (
                 session ? (
                   <ReservedCheckout
                     key={session.user.id}

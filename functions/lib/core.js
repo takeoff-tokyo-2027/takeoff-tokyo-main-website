@@ -1,3 +1,4 @@
+import { PublicTicketType } from '../../contracts/http.js';
 import { databaseSchema } from './environment.js';
 export const EVENT = 'takeoff-tokyo-2027';
 export class HttpError extends Error {
@@ -59,7 +60,9 @@ export async function rpc(env, name, args = {}) {
         }[data.message] || 409;
       throw new HttpError(
         status,
-        data.message.toLowerCase().replaceAll('_', ' '),
+        data.message === 'ANSWERS_INVALID' && details?.line === 'total'
+          ? 'A paid ticket order must total at least ¥50. Change the selection or discount.'
+          : data.message.toLowerCase().replaceAll('_', ' '),
         data.message,
         details,
       );
@@ -144,8 +147,7 @@ export function checkoutInput(data) {
     !qty ||
     typeof qty !== 'object' ||
     Array.isArray(qty) ||
-    Object.keys(qty).length > 100 ||
-    Object.keys(qty).some((k) => !/^[a-z][a-z0-9_]{0,39}$/.test(k) || k === 'crew')
+    Object.keys(qty).some((k) => !PublicTicketType.options.includes(k))
   )
     throw new HttpError(400, 'Invalid ticket selection');
   const values = Object.values(qty);

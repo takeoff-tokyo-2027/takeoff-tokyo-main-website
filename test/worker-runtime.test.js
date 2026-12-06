@@ -45,6 +45,8 @@ test(
                 ],
           ),
         );
+      } else if (request.url === '/rest/v1/rpc/due_ticket_checkouts') {
+        response.end('[]');
       } else if (request.url === '/api/v1/send') {
         delivered = JSON.parse(raw);
         response.end('{}');

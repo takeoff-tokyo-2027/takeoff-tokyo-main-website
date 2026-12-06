@@ -87,6 +87,8 @@ export function ticketNotification(row, token) {
   };
   if (messages[row.template]) {
     const [subject, message] = messages[row.template];
-    return { ...account, subject, message };
+    return row.template === 'staff_payment_review'
+      ? { subject, message }
+      : { ...account, subject, message };
   }
 }

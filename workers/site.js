@@ -1,4 +1,5 @@
 import { onRequest } from '../functions/api/[[path]].js';
+import { expireTicketSessions } from '../functions/lib/ticket-sessions.js';
 import { drainOutbox } from './email-outbox.js';
 
 function queuesEmail(method, path) {
@@ -48,5 +49,6 @@ export default {
   scheduled(_controller, env, ctx) {
     // Recover pending emails and retry provider failures without another payment event.
     ctx.waitUntil(drainOutbox(env));
+    ctx.waitUntil(expireTicketSessions(env));
   },
 };

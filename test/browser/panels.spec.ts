@@ -336,13 +336,13 @@ test('an existing session without ticket access cannot enter the dashboard', asy
   await expect(page.getByRole('link', { name: 'View ticket' })).toHaveCount(0);
 });
 
-test('canceled checkout restores additional public ticket types', async ({ page }) => {
+test('canceled checkout restores the selected Investor quantity', async ({ page }) => {
   await setup(page, false);
   await page.route('**/api/ticket-types', (route) =>
     route.fulfill({
       json: {
         salesEnabled: true,
-        types: [{ code: 'general', label: 'General admission', amount: 4500, currency: 'JPY' }],
+        types: [{ code: 'investor', label: 'Investor', amount: 4500, currency: 'JPY' }],
         currencies: [],
         sectors: [],
       },
@@ -356,7 +356,7 @@ test('canceled checkout restores additional public ticket types', async ({ page 
         selection: JSON.stringify({
           name: 'Guest buyer',
           email: 'guest@example.com',
-          qty: { general: 2 },
+          qty: { investor: 2 },
           discountCode: '',
         }),
       }),
@@ -365,7 +365,7 @@ test('canceled checkout restores additional public ticket types', async ({ page 
   await page.goto('/?checkout=canceled');
   const modal = page.getByRole('dialog');
   await expect(modal.getByRole('region', { name: 'Selected tickets' })).toContainText(
-    'General admission × 2',
+    'Investor × 2',
   );
   await expect(modal.getByLabel('Buyer’s email')).toHaveValue('guest@example.com');
 });

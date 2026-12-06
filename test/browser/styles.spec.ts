@@ -173,7 +173,7 @@ for (const width of [280, 320, 640]) {
       route.fulfill({
         json: {
           salesEnabled: true,
-          types: [{ code: 'general_admission', label, amount: 4200, currency: 'JPY' }],
+          types: [{ code: 'investor', label, amount: 4200, currency: 'JPY' }],
           currencies: [{ code: 'JPY', decimals: 0 }],
           sectors: [],
         },

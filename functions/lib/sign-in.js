@@ -78,17 +78,42 @@ export async function verifyTicketCode(env, input) {
     p_hash: input.purpose === 'invite' ? await sha256(input.inviteToken) : null,
   });
   if (!generation) throw invalid();
-  const response = await fetch(required(env, 'SUPABASE_URL') + '/auth/v1/verify', {
-    method: 'POST',
-    headers: {
-      apikey: required(env, 'SUPABASE_SERVICE_ROLE_KEY'),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ email: address, token: input.code, type: 'email' }),
-  });
-  if (!response.ok) throw invalid();
-  const session = await response.json();
-  if (!session.access_token || !session.refresh_token) throw invalid();
+  let response;
+  try {
+    response = await fetch(required(env, 'SUPABASE_URL') + '/auth/v1/verify', {
+      method: 'POST',
+      headers: {
+        apikey: required(env, 'SUPABASE_SERVICE_ROLE_KEY'),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ email: address, token: input.code, type: 'email' }),
+    });
+  } catch {
+    // The provider may be unreachable. Restore only this generation's reserved attempt.
+  }
+  const result = await response?.json().catch(() => null);
+  if (!response?.ok || !result?.access_token || !result?.refresh_token) {
+    if (
+      response &&
+      [400, 401, 403, 422].includes(response.status) &&
+      (['otp_expired', 'invalid_credentials'].includes(result?.error_code || result?.code) ||
+        /^(token has expired or is invalid|invalid otp)$/i.test(
+          result?.msg || result?.message || '',
+        ))
+    )
+      throw invalid();
+    await rpc(env, 'release_ticket_verification_attempt', {
+      p_email: address,
+      p_generation: generation,
+    });
+    if (response?.status === 429)
+      throw new HttpError(
+        429,
+        'Too many verification requests. Try again shortly.',
+        'RATE_LIMITED',
+      );
+    throw new HttpError(503, 'Email verification is temporarily unavailable. Try again shortly.');
+  }
   await rpc(env, 'end_ticket_verification', { p_email: address, p_generation: generation });
-  return { access_token: session.access_token, refresh_token: session.refresh_token };
+  return { access_token: result.access_token, refresh_token: result.refresh_token };
 }

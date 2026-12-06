@@ -1193,7 +1193,10 @@
             "type": "object",
             "propertyNames": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              "enum": [
+                "startup",
+                "investor"
+              ]
             },
             "additionalProperties": {
               "type": "integer",
@@ -1416,7 +1419,10 @@
               },
               "own_type": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                "enum": [
+                  "startup",
+                  "investor"
+                ]
               },
               "assignments": {
                 "maxItems": 50,
@@ -1466,7 +1472,10 @@
                     },
                     "type": {
                       "type": "string",
-                      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                      "enum": [
+                        "startup",
+                        "investor"
+                      ]
                     }
                   },
                   "required": [
@@ -1886,7 +1895,10 @@
         "properties": {
           "type": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            "enum": [
+              "startup",
+              "investor"
+            ]
           },
           "search": {
             "type": "string",
@@ -1976,7 +1988,10 @@
           },
           "type": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            "enum": [
+              "startup",
+              "investor"
+            ]
           }
         },
         "required": [

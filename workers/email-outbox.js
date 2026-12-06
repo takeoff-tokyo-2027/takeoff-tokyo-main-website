@@ -56,7 +56,7 @@ export function emailContent(row, site, inviteToken) {
   const base = new URL(site);
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password)
     throw new Error('Invalid email site URL');
-  const url = new URL(entry.path, base.origin).href;
+  const url = entry.path ? new URL(entry.path, base.origin).href : undefined;
   const declineUrl = entry.declinePath ? new URL(entry.declinePath, base.origin).href : undefined;
   return {
     subject: entry.subject,

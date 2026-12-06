@@ -1,6 +1,7 @@
 import { csvUpload } from '../lib/bulk-assignment.js';
 import {
   FlowInputs,
+  PublicTicketType,
   BulkConfirmation,
   BulkResult,
   PublicInvite,
@@ -13,6 +14,7 @@ import { requestSignIn, verifyTicketCode } from '../lib/sign-in.js';
 import { sponsorSlug, sponsorCheckout, sponsorPayment } from '../lib/sponsor-invoices.js';
 import { environment, matchesPayment, allowedOrigin } from '../lib/environment.js';
 import Stripe from 'stripe';
+import { recordTicketPayment } from '../lib/ticket-sessions.js';
 import { stripeClient } from '../lib/stripe-client.js';
 import {
   EVENT,
@@ -68,8 +70,13 @@ async function route(request, env, waitUntil, onPaymentConfirmed) {
     throw new HttpError(405, 'Method not allowed');
   if (method !== 'GET' && request.headers.get('Origin') && !allowedOrigin(env, request))
     throw new HttpError(403, 'Origin not allowed');
-  if (method === 'GET' && path === '/api/ticket-types')
-    return json(await rpc(env, 'ticket_command', { p_action: 'catalog', p_user: null }));
+  if (method === 'GET' && path === '/api/ticket-types') {
+    const catalog = await rpc(env, 'ticket_command', { p_action: 'catalog', p_user: null });
+    return json({
+      ...catalog,
+      types: catalog.types.filter((type) => PublicTicketType.options.includes(type.code)),
+    });
+  }
   if (method === 'POST' && path === '/api/auth/verify-ticket-code')
     return json(await verifyTicketCode(env, await body(request)));
   if (method === 'POST' && path === '/api/auth/request-code')
@@ -270,21 +277,7 @@ async function webhook(request, env, onPaymentConfirmed) {
   if (session.metadata?.type === 'sponsor') {
     await sponsorPayment(env, event, session);
   } else {
-    if (session.client_reference_id !== session.metadata.order_id)
-      throw new HttpError(400, 'Order reference mismatch');
-    await rpc(env, 'process_stripe_event', {
-      p_data: {
-        ...(session.metadata.draft_version ? { draftVersion: session.metadata.draft_version } : {}),
-        eventId: event.id,
-        type: event.type,
-        orderId: session.metadata.order_id,
-        sessionId: session.id,
-        paymentStatus: session.payment_status,
-        amount: session.amount_total,
-        currency: session.currency,
-        paymentIntent: session.payment_intent,
-      },
-    });
+    await recordTicketPayment(env, event.id, event.type, session);
   }
   if (
     ['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(
@@ -381,6 +374,9 @@ async function openPayment(env, order, data, version) {
   const session = await stripe.checkout.sessions.create(
     {
       ...(discounts ? { discounts } : {}),
+      ...(version && order.stripe_expires_at
+        ? { expires_at: Math.floor(Date.parse(order.stripe_expires_at) / 1000) }
+        : {}),
       mode: 'payment',
       adaptive_pricing: { enabled: false },
       integration_identifier: 'takeoff_tokyo_checkout_xmbfqjrw',
