@@ -144,7 +144,7 @@ const investors: Company[] = [
     url: 'https://asia.antler.co/japan/',
     src: '/images/logos/investors/antler.png',
   },
-  
+
   {
     name: '3P Ventures',
     fullName: '3P Ventures',
