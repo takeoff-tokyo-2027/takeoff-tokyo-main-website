@@ -4,13 +4,18 @@ import { databaseSchema } from './environment.js';
 export async function requestSignIn(env, input, waitUntil) {
   const address = email(input.email);
   const purpose = input.purpose || 'tickets';
-  if (!['tickets', 'orders', 'transfer'].includes(purpose))
+  if (!['tickets', 'orders', 'transfer', 'checkout', 'invite', 'managed'].includes(purpose))
     throw new HttpError(400, 'Invalid sign-in request');
   let tokenHash = null;
   if (purpose === 'transfer') {
     if (typeof input.transferToken !== 'string' || !/^[\da-f-]{72}$/.test(input.transferToken))
       throw new HttpError(400, 'Open a valid ticket transfer invitation to sign in');
     tokenHash = await sha256(input.transferToken);
+  }
+  if (purpose === 'invite') {
+    if (typeof input.inviteToken !== 'string' || !/^[a-f0-9]{64}$/.test(input.inviteToken))
+      throw new HttpError(404, 'Invitation is no longer valid', 'INVITE_INVALID');
+    tokenHash = await sha256(input.inviteToken);
   }
   databaseSchema(env);
   const delivery = deliverCode(env, address, purpose, tokenHash).catch(() => {
@@ -23,6 +28,12 @@ export async function requestSignIn(env, input, waitUntil) {
 }
 
 async function deliverCode(env, address, purpose, tokenHash) {
+  if (
+    env.APP_ENV === 'staging' &&
+    ['checkout', 'invite', 'managed'].includes(purpose) &&
+    !(env.STAGING_EMAIL_ALLOWLIST || '').split(',').some((v) => v.trim().toLowerCase() === address)
+  )
+    return;
   const eligible = await rpc(env, 'request_sign_in', {
     p_email: address,
     p_purpose: purpose,
@@ -40,4 +51,44 @@ async function deliverCode(env, address, purpose, tokenHash) {
   });
   if (!response.ok && response.status !== 429)
     console.error('Sign-in code provider returned HTTP', response.status);
+}
+
+export async function verifyTicketCode(env, input) {
+  const address = email(input.email);
+  const invalid = () =>
+    new HttpError(
+      400,
+      'Request a new code or check the code in your email.',
+      'VERIFICATION_INVALID',
+    );
+  if (
+    !['checkout', 'invite', 'managed'].includes(input.purpose) ||
+    typeof input.code !== 'string' ||
+    !/^\d{6}$/.test(input.code)
+  )
+    throw invalid();
+  if (
+    input.purpose === 'invite' &&
+    (typeof input.inviteToken !== 'string' || !/^[a-f0-9]{64}$/.test(input.inviteToken))
+  )
+    throw invalid();
+  const generation = await rpc(env, 'ticket_verification_attempt', {
+    p_email: address,
+    p_purpose: input.purpose,
+    p_hash: input.purpose === 'invite' ? await sha256(input.inviteToken) : null,
+  });
+  if (!generation) throw invalid();
+  const response = await fetch(required(env, 'SUPABASE_URL') + '/auth/v1/verify', {
+    method: 'POST',
+    headers: {
+      apikey: required(env, 'SUPABASE_SERVICE_ROLE_KEY'),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ email: address, token: input.code, type: 'email' }),
+  });
+  if (!response.ok) throw invalid();
+  const session = await response.json();
+  if (!session.access_token || !session.refresh_token) throw invalid();
+  await rpc(env, 'end_ticket_verification', { p_email: address, p_generation: generation });
+  return { access_token: session.access_token, refresh_token: session.refresh_token };
 }

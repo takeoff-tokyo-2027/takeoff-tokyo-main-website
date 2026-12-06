@@ -3,13 +3,14 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { TakeoffButton, TakeoffInput } from '@takeoff-tokyo/ui';
 import { api } from './client';
 
+// SPEC-GAP: Before verification the invite landing page cannot reveal the address. Recipients confirm it in the sign-in form.
 export function EmailSignIn({
   client,
   purpose = 'tickets',
   transferToken,
 }: {
   client: SupabaseClient;
-  purpose?: 'tickets' | 'orders' | 'transfer';
+  purpose?: 'tickets' | 'orders' | 'transfer' | 'invite' | 'checkout' | 'managed';
   transferToken?: string;
 }) {
   const [email, setEmail] = useState('');
@@ -38,7 +39,11 @@ export function EmailSignIn({
       await api('/auth/request-code', 'POST', {
         email: address,
         purpose,
-        ...(purpose === 'transfer' ? { transferToken } : {}),
+        ...(purpose === 'transfer'
+          ? { transferToken }
+          : purpose === 'invite'
+            ? { inviteToken: transferToken }
+            : {}),
       });
       setSentTo(address);
       setCode('');
@@ -59,11 +64,25 @@ export function EmailSignIn({
     setError('');
     setNotice('');
     try {
-      const { data, error: failure } = await client.auth.verifyOtp({
-        email: sentTo,
-        token: code.trim(),
-        type: 'email',
-      });
+      const { data, error: failure } =
+        purpose === 'checkout' || purpose === 'invite' || purpose === 'managed'
+          ? await client.auth.setSession(
+              await api<{ access_token: string; refresh_token: string }>(
+                '/auth/verify-ticket-code',
+                'POST',
+                {
+                  email: sentTo,
+                  purpose,
+                  code: code.trim(),
+                  ...(purpose === 'invite' ? { inviteToken: transferToken } : {}),
+                },
+              ),
+            )
+          : await client.auth.verifyOtp({
+              email: sentTo,
+              token: code.trim(),
+              type: 'email',
+            });
       if (failure) throw failure;
       if (!data.session)
         throw new Error('Sign-in could not be completed. Please request a new code.');

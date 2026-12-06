@@ -5,7 +5,10 @@ import * as contracts from '../contracts/http.js';
 const schemas = {};
 function reference(name, io = 'output') {
   if (!schemas[name]) {
-    const schema = z.toJSONSchema(contracts[name], { io, target: 'draft-2020-12' });
+    const schema = z.toJSONSchema(contracts[name] || contracts.FlowInputs[name], {
+      io,
+      target: 'draft-2020-12',
+    });
     delete schema.$schema;
     schemas[name] = schema;
   }
@@ -32,7 +35,7 @@ function operation(operationId, response, { body, status = 200, parameters } = {
 const info = {
   title: 'Takeoff Tokyo public API',
   version: '1.0.0',
-  description: 'Public sponsor invoice and checkout operations.',
+  description: 'Ticket registration, assignment, and public sponsor checkout.',
 };
 const slug = {
   name: 'slug',
@@ -41,6 +44,40 @@ const slug = {
   schema: reference('SponsorSlug', 'input'),
 };
 const paths = {
+  ...Object.fromEntries(
+    Object.keys(contracts.FlowInputs).map((action) => [
+      '/api/ticket-flow/' + action,
+      {
+        post: operation(
+          action + 'TicketFlow',
+          { open: 'PublicInvite', payment: 'CheckoutLink' }[action] || 'FlowResponse',
+          { body: action },
+        ),
+      },
+    ]),
+  ),
+  '/api/auth/verify-ticket-code': {
+    post: operation('verifyTicketCode', 'TicketSession', { body: 'TicketVerification' }),
+  },
+  '/api/ticket-flow/bulk/preview': {
+    post: {
+      ...operation('previewBulkAssignment', 'BulkResult', {
+        parameters: ['X-Order-Id', 'Idempotency-Key'].map((name) => ({
+          name,
+          in: 'header',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        })),
+      }),
+      requestBody: {
+        required: true,
+        content: { 'text/csv': { schema: { type: 'string', format: 'binary' } } },
+      },
+    },
+  },
+  '/api/ticket-flow/bulk/confirm': {
+    post: operation('confirmBulkAssignment', 'BulkResult', { body: 'BulkConfirmation' }),
+  },
   '/api/sponsors/{slug}': {
     parameters: [slug],
     get: operation('getSponsorInvoice', 'PublicInvoice', {

@@ -507,3 +507,6 @@ summary::marker {
 .checkout-unavailable button {
   flex: none;
 }
+.ticket-field-errors {
+  white-space: pre-line;
+}

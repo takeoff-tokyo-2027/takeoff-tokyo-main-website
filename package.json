@@ -13,7 +13,7 @@
     "build": "npm run check:styles && tsc && vite build",
     "preview": "vite preview",
     "check:styles": "node scripts/check-styles.mjs",
-    "test": "npm run openapi:check && npm run check:styles && node test/core.test.js && node test/worker.test.js && node test/worker-email.test.js && node test/sign-in.test.js && node test/email.test.js && node test/rpc.test.js && node test/sponsor.test.js && node test/contracts.test.js && node test/catalog-pricing.test.js",
+    "test": "npm run openapi:check && npm run check:styles && node test/core.test.js && node test/worker.test.js && node test/worker-email.test.js && node test/sign-in.test.js && node test/email.test.js && node test/rpc.test.js && node test/sponsor.test.js && node test/contracts.test.js && node test/catalog-pricing.test.js && node test/ticket-flow.test.js",
     "dev:functions": "node scripts/local-testing.mjs serve",
     "email:dev": "node scripts/local-testing.mjs email",
     "check:functions": "npm run check:worker",

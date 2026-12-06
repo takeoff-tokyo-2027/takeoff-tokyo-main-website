@@ -1,8 +1,9 @@
+import { ticketNotification } from './ticket-notifications.js';
 import { renderEmail } from './email-template.js';
 import { environment, loopback, databaseSchema } from '../functions/lib/environment.js';
 import { rpc, origin } from '../functions/lib/core.js';
 
-export function emailContent(row, site) {
+export function emailContent(row, site, inviteToken) {
   const links = {
     purchase: {
       subject: 'Your tickets are ready',
@@ -50,21 +51,23 @@ export function emailContent(row, site) {
       path: `/thanks-${encodeURIComponent(row.payload.slug || '')}`,
     },
   };
-  const entry = links[row.template];
+  const entry = links[row.template] || ticketNotification(row, inviteToken);
   if (!entry) throw new Error('Unknown email template');
   const base = new URL(site);
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password)
     throw new Error('Invalid email site URL');
   const url = new URL(entry.path, base.origin).href;
+  const declineUrl = entry.declinePath ? new URL(entry.declinePath, base.origin).href : undefined;
   return {
     subject: entry.subject,
-    textContent: `${entry.message}${entry.action ? `\n\n${entry.action}: ${url}` : ''}${entry.note ? `\n\n${entry.note}` : ''}\n\nTakeoff Tokyo · March 17–18, 2027`,
+    textContent: `${entry.message}${entry.action ? `\n\n${entry.action}: ${url}` : ''}${declineUrl ? '\n\nDecline invitation: ' + declineUrl : ''}${entry.note ? `\n\n${entry.note}` : ''}\n\nTakeoff Tokyo · March 17–18, 2027`,
     htmlContent: renderEmail({
       title: entry.subject,
       message: entry.message,
       action: entry.action,
       url,
       note: entry.note,
+      declineUrl,
       imageUrl: new URL('/images/takeoff-tokyo-logo.png', base.origin).href,
     }),
   };
@@ -102,7 +105,12 @@ export async function drainOutbox(env) {
       }
       if (name === 'staging' && !allowed.includes(row.recipient.toLowerCase()))
         throw new Error('Recipient is not in staging allowlist');
-      const content = emailContent(row, site);
+      let token;
+      if (['invite', 'invite_reminder', 'transfer_requested'].includes(row.template)) {
+        token = await rpc(env, 'leased_invite_token', { p_id: row.id, p_lease: row.lease_token });
+        if (!token) return;
+      }
+      const content = emailContent(row, site, token);
       const response = await fetch(
         local ? `${env.LOCAL_EMAIL_URL}/api/v1/send` : 'https://api.brevo.com/v3/smtp/email',
         {

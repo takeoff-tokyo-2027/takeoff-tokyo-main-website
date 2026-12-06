@@ -1,3 +1,4 @@
+import { ReservedCheckout } from './ReservedCheckout';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TakeoffButton, TakeoffInput, TakeoffCard, TakeoffBadge } from '@takeoff-tokyo/ui';
 import type { Session } from '@supabase/supabase-js';
@@ -502,7 +503,27 @@ export function Ticketing({
                 Awaiting payment confirmation.
               </p>
             )}
-            {view === 'buy' && (
+            {view === 'buy' &&
+              catalog?.flowVersion === 2 &&
+              (catalog.salesEnabled ? (
+                session ? (
+                  <ReservedCheckout
+                    key={session.user.id}
+                    catalog={catalog}
+                    email={session.user.email || ''}
+                  />
+                ) : auth ? (
+                  <EmailSignIn client={auth} purpose="checkout" />
+                ) : (
+                  <p>Ticketing unavailable.</p>
+                )
+              ) : (
+                <p>Ticket sales are closed.</p>
+              ))}
+            {portal && catalog?.flowVersion === 2 && (
+              <Link to="/account/managed">Manage tickets</Link>
+            )}
+            {view === 'buy' && catalog?.flowVersion !== 2 && (
               <form className="ticket-form checkout-form" onSubmit={checkout}>
                 {catalogError ? (
                   <div role="alert">
@@ -737,7 +758,7 @@ export function Ticketing({
             )}
             {view === 'tickets' &&
               me?.canAccessTickets &&
-              (editing && catalog ? (
+              (editing && editing.flowVersion !== 2 && catalog ? (
                 <AttendeeForm
                   key={editing.id}
                   ticket={editing}
@@ -796,17 +817,19 @@ export function Ticketing({
                           {selectedId && t.status === 'active' && (
                             <>
                               <div className="ticket-actions">
-                                <TakeoffButton
-                                  variant={t.attendee ? 'secondary' : 'cyan'}
-                                  size="sm"
-                                  disabled={t.used || busy}
-                                  onClick={() => {
-                                    route(`/account/tickets/${t.id}/edit`);
-                                    setQr(null);
-                                  }}
-                                >
-                                  Attendee details
-                                </TakeoffButton>
+                                {t.flowVersion !== 2 && (
+                                  <TakeoffButton
+                                    variant={t.attendee ? 'secondary' : 'cyan'}
+                                    size="sm"
+                                    disabled={t.used || busy}
+                                    onClick={() => {
+                                      route(`/account/tickets/${t.id}/edit`);
+                                      setQr(null);
+                                    }}
+                                  >
+                                    Attendee details
+                                  </TakeoffButton>
+                                )}
                                 <TakeoffButton
                                   variant={t.attendee ? 'cyan' : 'secondary'}
                                   size="sm"
