@@ -63,11 +63,47 @@ export function failureText(error: unknown) {
       .join('\n');
   return error instanceof Error ? error.message : 'Request failed';
 }
+const optionLabels: Record<string, string> = {
+  PRE_SEED: 'Pre-seed',
+  SEED: 'Seed',
+  SERIES_A: 'Series A',
+  SERIES_B_PLUS: 'Series B+',
+  AI_ML: 'AI / Machine Learning',
+  SAAS_ENTERPRISE: 'SaaS / Enterprise Software',
+  FINTECH: 'Fintech',
+  HEALTH_BIO: 'Healthcare / Biotech',
+  CLIMATE_ENERGY: 'Climate / Energy',
+  MOBILITY: 'Mobility',
+  ROBOTICS_HARDWARE: 'Robotics / Hardware',
+  DEEP_TECH: 'Deep Tech',
+  CONSUMER_ECOMMERCE: 'Consumer / E-commerce',
+  FOOD_AGRI: 'Food / Agritech',
+  EDUCATION: 'Education',
+  REAL_ESTATE_CONSTRUCTION: 'Real Estate / Construction',
+  MEDIA_ENTERTAINMENT_GAMING: 'Media / Entertainment / Gaming',
+  WEB3: 'Web3',
+  OTHER: 'Other',
+  VC: 'VC — invests in startups from a fund',
+  CVC: 'Corporate venture capital',
+  ANGEL: 'Angel investor',
+  FAMILY_OFFICE: 'Family office',
+  LP: 'LP — invests in VC funds',
+  ACCELERATOR_INCUBATOR: 'Accelerator / Incubator',
+  GOVERNMENT_PUBLIC: 'Government / Public fund',
+  JPY: 'JPY',
+  USD: 'USD',
+  EUR: 'EUR',
+  GBP: 'GBP',
+  LINKEDIN: 'LinkedIn',
+};
 function optionLabel(value: string) {
-  return value
-    .toLowerCase()
-    .replaceAll('_', ' ')
-    .replace(/^./, (c) => c.toUpperCase());
+  return (
+    optionLabels[value] ||
+    value
+      .toLowerCase()
+      .replaceAll('_', ' ')
+      .replace(/^./, (c) => c.toUpperCase())
+  );
 }
 export function Questions({
   questions,
