@@ -16,7 +16,7 @@ const ticketBenefits = new Map<string, string[]>([
 interface TicketsSectionProps {
   catalog: Catalog | null;
   error: string;
-  onPurchase: () => void;
+  onPurchase: (code?: string) => void;
   onRetry: () => void;
   hasSelection: boolean;
 }
@@ -42,6 +42,12 @@ export function TicketsSection({
         <h2 id="tickets-title" className="section-title">
           Tickets
         </h2>
+        {catalog?.flowVersion === 2 && catalog.salesEnabled && (
+          <p>
+            Choose your tickets, then tell us if you’re attending. You can enter recipients before
+            payment or assign their tickets later.
+          </p>
+        )}
         {!catalog && !error && <p role="status">Loading ticket availability…</p>}
         {error && (
           <div role="alert">
@@ -91,7 +97,7 @@ export function TicketsSection({
                 <TakeoffButton
                   variant={code === 'investor' ? 'cyan' : 'secondary'}
                   disabled={!available}
-                  onClick={onPurchase}
+                  onClick={() => onPurchase(code)}
                 >
                   Get {label.toLowerCase()} ticket
                 </TakeoffButton>
@@ -100,7 +106,7 @@ export function TicketsSection({
           })}
         </div>
         {hasSelection && catalog?.salesEnabled && (
-          <TakeoffButton className="tickets-resume" variant="ghost" onClick={onPurchase}>
+          <TakeoffButton className="tickets-resume" variant="ghost" onClick={() => onPurchase()}>
             Resume ticket selection
           </TakeoffButton>
         )}

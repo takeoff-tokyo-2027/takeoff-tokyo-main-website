@@ -105,6 +105,7 @@ export function Ticketing({
       : new URLSearchParams(location.search).get('order')
     )?.toLowerCase() || null;
   const [open, setOpen] = useState(false);
+  const [initialType, setInitialType] = useState<string>();
   const view: View = portal
     ? location.pathname.includes('/orders')
       ? 'orders'
@@ -535,17 +536,12 @@ export function Ticketing({
                   </TakeoffButton>
                 </section>
               ) : catalog.salesEnabled ? (
-                session ? (
-                  <ReservedCheckout
-                    key={session.user.id}
-                    catalog={catalog}
-                    email={session.user.email || ''}
-                  />
-                ) : auth ? (
-                  <EmailSignIn client={auth} purpose="checkout" />
-                ) : (
-                  <p>Ticketing unavailable.</p>
-                )
+                <ReservedCheckout
+                  catalog={catalog}
+                  session={session}
+                  ready={ready}
+                  initialType={initialType}
+                />
               ) : (
                 <p>Ticket sales are closed.</p>
               ))}
@@ -1102,7 +1098,8 @@ export function Ticketing({
         error={catalogError}
         onRetry={() => setCatalogAttempt((current) => current + 1)}
         hasSelection={quantity > 0}
-        onPurchase={() => {
+        onPurchase={(code) => {
+          setInitialType(code);
           setCheckoutStep('tickets');
           setOpen(true);
         }}
