@@ -1,27 +1,12 @@
-import {
-  newTicketInput,
-  editTicketInput,
-  editTicketCatalog,
-  priceInput,
-  checkTicketTotal,
-  applyTicketPrice,
-} from '../lib/ticket-pricing.js';
-import {
-  orderPayment,
-  sponsorInvoice,
-  registrationPayment,
-  registrationPaymentStatus,
-} from '../lib/payment-status.js';
+import { CheckoutLink } from '../../contracts/http.js';
+import { checkTicketTotal } from '../lib/ticket-pricing.js';
+import { orderPayment, sponsorInvoice } from '../lib/payment-status.js';
 import { requestSignIn } from '../lib/sign-in.js';
-import { ensureBootstrapAdmin } from '../lib/admin-bootstrap.js';
-import {
-  sponsorInput,
-  sponsorSlug,
-  sponsorCheckout,
-  sponsorPayment,
-} from '../lib/sponsor-invoices.js';
-import { environment, stripeSecret, matchesPayment, allowedOrigin } from '../lib/environment.js';
+
+import { sponsorSlug, sponsorCheckout, sponsorPayment } from '../lib/sponsor-invoices.js';
+import { environment, matchesPayment, allowedOrigin } from '../lib/environment.js';
 import Stripe from 'stripe';
+import { stripeClient } from '../lib/stripe-client.js';
 import {
   EVENT,
   HttpError,
@@ -32,15 +17,12 @@ import {
   body,
   uuid,
   email,
-  text,
   checkoutInput,
   attendeeInput,
   origin,
   sha256,
   signCredential,
-  verifyCredential,
   discountCode,
-  discountInput,
 } from '../lib/core.js';
 
 export async function onRequest({ request, env, waitUntil, onPaymentConfirmed }) {
@@ -61,28 +43,12 @@ export async function onRequest({ request, env, waitUntil, onPaymentConfirmed })
     );
   }
 }
-function stripeClient(env) {
-  return new Stripe(
-    stripeSecret({ ...env, STRIPE_SECRET_KEY: required(env, 'STRIPE_SECRET_KEY') }),
-    { httpClient: Stripe.createFetchHttpClient(), maxNetworkRetries: 2 },
-  );
-}
-function lazyCatalogStripe(env) {
-  let client;
-  const stripe = () => (client ??= stripeClient(env));
-  return {
-    get products() {
-      return stripe().products;
-    },
-    get prices() {
-      return stripe().prices;
-    },
-  };
-}
 async function route(request, env, waitUntil, onPaymentConfirmed) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, '');
   const method = request.method;
+  if (/^\/api\/admin(?:\/|$)/.test(path) || path === '/api/checkins')
+    throw new HttpError(404, 'Endpoint not found');
   if (
     request.headers.has('X-Takeoff-Environment') &&
     request.headers.get('X-Takeoff-Environment') !== environment(env)
@@ -119,7 +85,11 @@ async function route(request, env, waitUntil, onPaymentConfirmed) {
         ),
       );
     if (method === 'POST' && sponsorMatch[2] === 'checkout')
-      return json(await sponsorCheckout(env, stripeClient(env), slug, await body(request)));
+      return json(
+        CheckoutLink.parse(
+          await sponsorCheckout(env, stripeClient(env), slug, await body(request)),
+        ),
+      );
     throw new HttpError(405, 'Method not allowed');
   }
   if (method === 'POST' && path === '/api/create-checkout') {
@@ -232,68 +202,21 @@ async function route(request, env, waitUntil, onPaymentConfirmed) {
     return json(quote);
   }
   const user = await authenticate(env, request);
-  if (path === '/api/me' || path.startsWith('/api/admin/')) await ensureBootstrapAdmin(env, user);
   const command = (action, data = {}) =>
     rpc(env, 'ticket_command', { p_action: action, p_user: user.id, p_data: data });
-  const sponsorCommand = (action, data = {}) =>
-    rpc(env, 'sponsor_command', { p_action: action, p_user: user.id, p_data: data });
-  if (path === '/api/admin/sponsors') {
-    if (method === 'GET') {
-      const list = await sponsorCommand('list');
-      return json({ ...list, sponsors: list.sponsors.map(sponsorInvoice) });
-    }
-    if (method === 'POST')
-      return json(
-        sponsorInvoice(await sponsorCommand('create', sponsorInput(await body(request)))),
-        201,
-      );
-  }
-  const adminSponsor = path.match(/^\/api\/admin\/sponsors\/([^/]+)(\/views)?$/);
-  if (adminSponsor) {
-    const id = uuid(adminSponsor[1]);
-    if (method === 'GET' && adminSponsor[2]) return json(await sponsorCommand('views', { id }));
-    if (!adminSponsor[2] && (method === 'PATCH' || method === 'DELETE')) {
-      const input = await body(request);
-      if (!Number.isSafeInteger(input.version) || input.version < 1)
-        throw new HttpError(400, 'Invoice version required');
-      if (method === 'DELETE')
-        return json(await sponsorCommand('delete', { id, version: input.version }));
-      return json(
-        sponsorInvoice(
-          await sponsorCommand('update', { ...sponsorInput(input), id, version: input.version }),
-        ),
-      );
-    }
-  }
   if (method === 'GET' && path === '/api/me') {
     const profile = await command('me');
-    return json({ ...profile, orders: profile.orders.map(orderPayment) });
+    return json({
+      email: profile.email,
+      canAccessTickets: profile.canAccessTickets,
+      canAccessOrders: profile.canAccessOrders,
+      hasPendingTransfer: profile.hasPendingTransfer,
+      orders: profile.orders.map(orderPayment),
+    });
   }
   if (method === 'GET' && path === '/api/me/tickets')
     return json({ tickets: await command('tickets:list') });
-  if (path === '/api/admin/discounts') {
-    if (method === 'GET') return json({ discounts: await command('discount:list') });
-    if (method === 'POST')
-      return json(await command('discount:create', discountInput(await body(request))), 201);
-  }
   let match;
-  if ((match = path.match(/^\/api\/admin\/discounts\/([^/]+)(\/uses)?$/))) {
-    const id = uuid(match[1]);
-    if (method === 'GET' && match[2]) {
-      const offset = Number(url.searchParams.get('offset') || 0);
-      if (!Number.isSafeInteger(offset) || offset < 0)
-        throw new HttpError(400, 'Invalid pagination offset');
-      return json({ uses: (await command('discount:uses', { id, offset })).map(orderPayment) });
-    }
-    if (!match[2] && method === 'PATCH')
-      return json(
-        await command('discount:update', {
-          ...discountInput(await body(request), { creating: false }),
-          id,
-        }),
-      );
-    if (!match[2] && method === 'DELETE') return json(await command('discount:delete', { id }));
-  }
   if (method === 'GET' && (match = path.match(/^\/api\/orders\/([^/]+)$/)))
     return json(orderPayment(await command('order:get', { id: uuid(match[1]) })));
   if ((match = path.match(/^\/api\/tickets\/([^/]+)\/(attendee|qr|transfers)$/))) {
@@ -324,146 +247,6 @@ async function route(request, env, waitUntil, onPaymentConfirmed) {
     if (!/^[\da-f-]{72}$/.test(match[1])) throw new HttpError(400, 'Invalid transfer invitation');
     return json(await command('transfer:accept', { tokenHash: await sha256(match[1]) }));
   }
-  if (method === 'POST' && path === '/api/checkins') {
-    const { credential } = await body(request);
-    return json(await command('checkin', { tokenHash: await verifyCredential(env, credential) }));
-  }
-  if (method === 'GET' && path === '/api/admin/tickets') {
-    const offset = Number(url.searchParams.get('offset') || 0);
-    if (!Number.isSafeInteger(offset) || offset < 0)
-      throw new HttpError(400, 'Invalid pagination offset');
-    const filter = Object.fromEntries(
-      ['type', 'status', 'payment', 'checkin', 'day'].map((k) => [
-        k,
-        url.searchParams.get(k) || '',
-      ]),
-    );
-    if (
-      filter.checkin &&
-      (!['yes', 'no'].includes(filter.checkin) ||
-        !['2027-03-17', '2027-03-18'].includes(filter.day))
-    )
-      throw new HttpError(400, 'Select a valid event day');
-    if (filter.payment && registrationPaymentStatus(filter.payment) !== filter.payment)
-      throw new HttpError(400, 'Invalid payment status');
-    const list = await rpc(env, 'admin_read', {
-      p_user: user.id,
-      p_kind: 'list',
-      p_data: { ...filter, q: text(url.searchParams.get('q') || '', 200), offset },
-    });
-    return json({ ...list, tickets: list.tickets.map(registrationPayment) });
-  }
-  const registration = (action, data) =>
-    rpc(env, 'admin_registration', { p_user: user.id, p_action: action, p_data: data });
-  if (
-    (method === 'POST' && path === '/api/admin/tickets') ||
-    (method === 'PATCH' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)$/)))
-  ) {
-    const data = await body(request);
-    const fields = {
-      name: text(data.name, 200, true),
-      email: email(data.email),
-      type: text(data.type, 40, true),
-      company: text(data.company),
-      role: text(data.role),
-    };
-    if (method === 'POST')
-      return json(
-        await registration('create', { ...fields, requestKey: uuid(data.requestKey) }),
-        201,
-      );
-    return json(
-      await registration('edit', {
-        ...fields,
-        id: uuid(match[1]),
-        previousEmail: text(data.previousEmail, 254, true),
-        previousUpdate: text(data.previousUpdate, 50),
-      }),
-    );
-  }
-  if (method === 'POST' && path === '/api/admin/tickets/resend') {
-    const data = await body(request);
-    if (!Array.isArray(data.ids) || !data.ids.length || data.ids.length > 100)
-      throw new HttpError(400, 'Select between 1 and 100 tickets.');
-    return json(
-      await registration('resend_selected', {
-        ids: data.ids.map(uuid),
-        requestKey: uuid(data.requestKey),
-      }),
-      202,
-    );
-  }
-  if (method === 'POST' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)\/resend$/))) {
-    const data = await body(request);
-    return json(
-      await registration('resend', { id: uuid(match[1]), requestKey: uuid(data.requestKey) }),
-      202,
-    );
-  }
-  const catalogCommand = (action, data = {}) =>
-    rpc(env, 'ticket_catalog_admin', { p_user: user.id, p_action: action, p_data: data });
-  if (path === '/api/admin/ticket-types') {
-    if (method === 'GET') return json(await catalogCommand('list'));
-    if (method === 'POST')
-      return json(await catalogCommand('create', newTicketInput(await body(request))), 201);
-  }
-  if (method === 'PATCH' && path === '/api/admin/ticket-sales') {
-    const data = await body(request);
-    if (typeof data.enabled !== 'boolean') throw new HttpError(400, 'Sales state required');
-    return json(await catalogCommand('sales', { enabled: data.enabled }));
-  }
-  if ((match = path.match(/^\/api\/admin\/ticket-types\/([^/]+)(?:\/(prices|restore))?$/))) {
-    const id = uuid(match[1]);
-    if (!match[2] && method === 'PATCH') {
-      const input = editTicketInput(await body(request));
-      return json(
-        await editTicketCatalog(
-          lazyCatalogStripe(env),
-          (data) => rpc(env, 'save_ticket_catalog_edit', { p_user: user.id, p_data: data }),
-          id,
-          input,
-          environment(env),
-        ),
-      );
-    }
-    if (!match[2] && method === 'DELETE') return json(await catalogCommand('delete', { id }));
-    if (match[2] === 'restore' && method === 'POST')
-      return json(await catalogCommand('restore', { id }));
-    if (match[2] === 'prices' && method === 'POST') {
-      const input = priceInput(await body(request));
-      const command = (action, data) =>
-        action === 'price:commit'
-          ? rpc(env, 'commit_named_ticket_price', { p_user: user.id, p_data: data })
-          : catalogCommand(action, data);
-      return json(
-        await applyTicketPrice(lazyCatalogStripe(env), command, id, input, environment(env)),
-      );
-    }
-  }
-  if (method === 'GET' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)$/)))
-    return json(
-      registrationPayment(
-        await rpc(env, 'admin_read', {
-          p_user: user.id,
-          p_kind: 'detail',
-          p_data: { id: uuid(match[1]) },
-        }),
-      ),
-    );
-  if (method === 'POST' && path === '/api/admin/crew-tickets') {
-    const data = await body(request);
-    return json(
-      await rpc(env, 'issue_crew_ticket', {
-        p_user: user.id,
-        p_name: text(data.name, 200, true),
-        p_email: email(data.email),
-        p_request_key: uuid(data.requestKey),
-      }),
-      201,
-    );
-  }
-  if (method === 'POST' && (match = path.match(/^\/api\/admin\/tickets\/([^/]+)\/revoke$/)))
-    return json(await command('ticket:revoke', { id: uuid(match[1]) }));
   throw new HttpError(404, 'Endpoint not found');
 }
 

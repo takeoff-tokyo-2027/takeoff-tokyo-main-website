@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Stripe from 'stripe';
-import { sponsorInput, sponsorCheckout } from '../functions/lib/sponsor-invoices.js';
+import { sponsorCheckout } from '../functions/lib/sponsor-invoices.js';
 import { onRequest } from '../functions/api/[[path]].js';
 import { emailContent } from '../workers/email-outbox.js';
-import { sponsorSQL } from '../scripts/sponsor-migrations.mjs';
-
 const id = '00000000-0000-4000-8000-000000000029';
 const attemptId = '00000000-0000-4000-8000-000000000030';
 const env = {
@@ -39,29 +37,6 @@ function request(path, data, headers = {}) {
     ...(data ? { body: JSON.stringify(data) } : {}),
   });
 }
-test('sponsor validation rejects unsafe amounts, unsupported currencies, malformed slugs and oversized perks', () => {
-  assert.equal(sponsorInput(input).amount, 12550);
-  for (const invalid of [
-    { amount: 1.5 },
-    { amount: -1 },
-    { amount: 100000000 },
-    { currency: 'GBP' },
-    { slug: '../bad' },
-    { perks: Array(31).fill('x') },
-    { contactEmail: 'bad' },
-    { requestKey: 'bad' },
-  ])
-    assert.throws(() => sponsorInput({ ...input, ...invalid }));
-});
-test('sponsor invoices enforce the minimum in each supported currency', () => {
-  for (const [currency, minimum] of Object.entries({ JPY: '¥50', USD: '$0.50', EUR: '€0.50' })) {
-    assert.throws(() => sponsorInput({ ...input, currency, amount: 49 }), {
-      message: `Enter at least ${minimum} ${currency} for a sponsor invoice`,
-      status: 400,
-    });
-    assert.equal(sponsorInput({ ...input, currency, amount: 50 }).amount, 50);
-  }
-});
 test('checkout rejects a legacy invoice below the minimum before reserving an attempt', async (t) => {
   const calls = [];
   mockFetch(t, async (_url, options) => {
@@ -231,68 +206,6 @@ test('replacing a linked checkout requires Stripe to confirm it expired unpaid',
   assert.equal(calls.length, 6);
   assert.equal(calls[5].expiredSessionId, sessionId);
 });
-test('sponsor admin API requires authentication and delegates role checks to service-only RPC', async (t) => {
-  mockFetch(t, async (url, options) => {
-    if (String(url).includes('/auth/v1/user'))
-      return Response.json({ id, email_confirmed_at: new Date().toISOString() });
-    const data = JSON.parse(options.body);
-    assert.equal(data.p_user, id);
-    return Response.json({ code: '42501', message: 'Admin required' }, { status: 403 });
-  });
-  assert.equal((await onRequest({ request: request('/admin/sponsors'), env })).status, 401);
-  assert.equal(
-    (
-      await onRequest({
-        request: request('/admin/sponsors', null, { Authorization: 'Bearer test' }),
-        env,
-      })
-    ).status,
-    403,
-  );
-  assert.equal(
-    (
-      await onRequest({
-        request: request(
-          '/sponsors/demo-sponsor/checkout',
-          {},
-          { Origin: 'https://foreign.example' },
-        ),
-        env,
-      })
-    ).status,
-    403,
-  );
-  assert.equal(
-    (
-      await onRequest({
-        request: request('/sponsors/demo-sponsor', null, { 'X-Takeoff-Environment': 'local' }),
-        env,
-      })
-    ).status,
-    409,
-  );
-});
-test('sponsor delete forwards the displayed version and rejects a missing version', async (t) => {
-  const deletes = [];
-  mockFetch(t, async (url, options) => {
-    if (new URL(url).pathname === '/auth/v1/user')
-      return Response.json({ id, email_confirmed_at: '2026-11-01' });
-    deletes.push(JSON.parse(options.body));
-    return Response.json({});
-  });
-  const remove = (version) =>
-    onRequest({
-      env,
-      request: new Request(env.SITE_URL + '/api/admin/sponsors/' + id, {
-        method: 'DELETE',
-        headers: { Authorization: 'Bearer test' },
-        body: JSON.stringify({ version }),
-      }),
-    });
-  assert.equal((await remove()).status, 400);
-  assert.equal((await remove(3)).status, 200);
-  assert.deepEqual(deletes, [{ p_action: 'delete', p_user: id, p_data: { id, version: 3 } }]);
-});
 test('public sponsor reads omit auth and browser-supplied payment state', async (t) => {
   mockFetch(t, async (url, options) => {
     assert.match(String(url), /rpc\/sponsor_command$/);
@@ -438,10 +351,4 @@ test('review receipts acknowledge payment without confirming a package', () => {
   assert.doesNotMatch(receipt.subject + receipt.textContent + receipt.htmlContent, /confirmed/i);
   assert.match(receipt.textContent, /review the payment/);
   assert.match(receipt.textContent, /\$5\.00/);
-});
-test('staging sponsor migration maps every table and function to staging schemas', () => {
-  const sql = sponsorSQL(true);
-  assert.doesNotMatch(sql, /public\.|search_path=public|ticketing_private/);
-  assert.match(sql, /staging.sponsor_command/);
-  assert.match(sql, /staging_private.website_migrations/);
 });

@@ -9,14 +9,13 @@ import '../styles/panels.css';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { PanelShell } from './PanelShell';
 import { AccessibleModal } from './AccessibleModal';
-import { AdminPages } from './AdminPages';
 import { paymentStatusLabel, ticketStatusLabel, ticketTypeLabel } from './display';
 import { NumberInput } from '../components/NumberInput';
 import { TicketsSection } from '../components/TicketsSection';
 
 type CheckoutRequest = { selection: string; key: string; orderId?: string };
 type CheckoutRecovery = CheckoutRequest & { reason: 'restart' | 'completed' };
-type View = 'buy' | 'tickets' | 'orders' | 'scan' | 'transfer' | 'discounts';
+type View = 'buy' | 'tickets' | 'orders' | 'transfer';
 const pendingTransferKey = 'takeoff-ticket-transfer';
 const checkoutKey = 'takeoff-checkout-request';
 function readCheckoutRequest(): CheckoutRequest | null {
@@ -304,22 +303,11 @@ export function Ticketing({
   useEffect(() => {
     if (purchaseOnly) return;
     if (accountLanding && me)
-      route(
-        me.canAccessTickets
-          ? '/account/tickets'
-          : me.canAccessOrders
-            ? '/account/orders'
-            : me.staffRole
-              ? '/admin'
-              : '/account/tickets',
-        { replace: true },
-      );
-    if (location.pathname.startsWith('/account/orders') && me && !me.canAccessOrders)
-      route('/account/tickets', { replace: true });
-    if (location.pathname === '/admin' && me)
-      route(me.staffRole === 'checkin' ? '/admin/check-in' : '/admin/registrations', {
+      route(!me.canAccessTickets && me.canAccessOrders ? '/account/orders' : '/account/tickets', {
         replace: true,
       });
+    if (location.pathname.startsWith('/account/orders') && me && !me.canAccessOrders)
+      route('/account/tickets', { replace: true });
     const query = new URLSearchParams(location.search);
     if (
       location.pathname === '/' &&
@@ -467,15 +455,13 @@ export function Ticketing({
             <h1>
               {accountLanding
                 ? 'Your account'
-                : location.pathname.startsWith('/admin')
-                  ? 'Administration'
-                  : view === 'orders'
-                    ? 'Orders'
-                    : view === 'transfer'
-                      ? 'Accept ticket'
-                      : 'My tickets'}
+                : view === 'orders'
+                  ? 'Orders'
+                  : view === 'transfer'
+                    ? 'Accept ticket'
+                    : 'My tickets'}
             </h1>
-            {!location.pathname.startsWith('/admin') && view !== 'transfer' && (
+            {view !== 'transfer' && (
               <nav className="sign-in-options" aria-label="Sign-in options">
                 <NavLink to="/account/tickets">My tickets</NavLink>
                 <NavLink to="/account/orders">Orders</NavLink>
@@ -486,13 +472,7 @@ export function Ticketing({
                 key={`${location.pathname}:${transfer}`}
                 client={auth!}
                 purpose={
-                  location.pathname.startsWith('/admin')
-                    ? 'admin'
-                    : view === 'transfer'
-                      ? 'transfer'
-                      : view === 'orders'
-                        ? 'orders'
-                        : 'tickets'
+                  view === 'transfer' ? 'transfer' : view === 'orders' ? 'orders' : 'tickets'
                 }
                 transferToken={transfer}
               />
@@ -508,15 +488,13 @@ export function Ticketing({
           </p>
         ) : (
           <>
-            {portal && (!location.pathname.startsWith('/admin') || !me?.staffRole) && (
+            {portal && (
               <h1>
-                {location.pathname.startsWith('/admin')
-                  ? 'Administration'
-                  : view === 'orders'
-                    ? 'Orders'
-                    : view === 'transfer'
-                      ? 'Accept ticket'
-                      : 'My tickets'}
+                {view === 'orders'
+                  ? 'Orders'
+                  : view === 'transfer'
+                    ? 'Accept ticket'
+                    : 'My tickets'}
               </h1>
             )}
             {portal && awaitingPayment && (
@@ -524,520 +502,497 @@ export function Ticketing({
                 Awaiting payment confirmation.
               </p>
             )}
-            {portal && location.pathname.startsWith('/admin') ? (
-              me ? (
-                me.staffRole ? (
-                  <AdminPages role={me.staffRole} />
+            {view === 'buy' && (
+              <form className="ticket-form checkout-form" onSubmit={checkout}>
+                {catalogError ? (
+                  <div role="alert">
+                    <p>{catalogError}</p>
+                    <TakeoffButton
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setCatalogAttempt((current) => current + 1)}
+                    >
+                      Try again
+                    </TakeoffButton>
+                  </div>
+                ) : !catalog ? (
+                  <p role="status">Loading ticket availability…</p>
+                ) : !catalog.salesEnabled || (!catalog.types.length && !unavailable.length) ? (
+                  <p>Ticket sales are not open yet.</p>
                 ) : (
-                  <p role="alert">You do not have permission to access administration.</p>
-                )
-              ) : (
-                <p>Loading permissions…</p>
-              )
-            ) : (
-              <>
-                {view === 'buy' && (
-                  <form className="ticket-form checkout-form" onSubmit={checkout}>
-                    {catalogError ? (
-                      <div role="alert">
-                        <p>{catalogError}</p>
-                        <TakeoffButton
-                          type="button"
-                          variant="secondary"
-                          onClick={() => setCatalogAttempt((current) => current + 1)}
-                        >
-                          Try again
-                        </TakeoffButton>
-                      </div>
-                    ) : !catalog ? (
-                      <p role="status">Loading ticket availability…</p>
-                    ) : !catalog.salesEnabled || (!catalog.types.length && !unavailable.length) ? (
-                      <p>Ticket sales are not open yet.</p>
-                    ) : (
+                  <>
+                    <h3 ref={stepHeading} tabIndex={-1} className="checkout-step">
+                      {checkoutStep === 'tickets' ? '1. Select tickets' : '2. Buyer details'}
+                    </h3>
+                    {checkoutStep === 'tickets' ? (
                       <>
-                        <h3 ref={stepHeading} tabIndex={-1} className="checkout-step">
-                          {checkoutStep === 'tickets' ? '1. Select tickets' : '2. Buyer details'}
-                        </h3>
-                        {checkoutStep === 'tickets' ? (
-                          <>
-                            {catalog.types.map((t) => (
-                              <div
-                                className={`ticket-quantity${quantityFor(t.code) > 0 ? ' ticket-quantity--picked' : ''}`}
-                                key={t.code}
-                              >
+                        {catalog.types.map((t) => (
+                          <div
+                            className={`ticket-quantity${quantityFor(t.code) > 0 ? ' ticket-quantity--picked' : ''}`}
+                            key={t.code}
+                          >
+                            <span>
+                              {t.label}
+                              <small>{money(t.amount, t.currency)} per ticket</small>
+                            </span>
+                            <NumberInput
+                              compact
+                              label={`${t.label} quantity`}
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={quantityFor(t.code)}
+                              disabled={busy}
+                              onValueChange={(value) =>
+                                setQty((current) => ({ ...current, [t.code]: Number(value) }))
+                              }
+                            />
+                          </div>
+                        ))}
+                        {!!unavailable.length && (
+                          <section className="checkout-unavailable">
+                            <h3>Unavailable tickets</h3>
+                            {unavailable.map(([code, count]) => (
+                              <div className="page-heading" key={code}>
                                 <span>
-                                  {t.label}
-                                  <small>{money(t.amount, t.currency)} per ticket</small>
+                                  {ticketTypeLabel(code)} × {count}
                                 </span>
-                                <NumberInput
-                                  compact
-                                  label={`${t.label} quantity`}
-                                  min={0}
-                                  max={100}
-                                  step={1}
-                                  value={quantityFor(t.code)}
+                                <TakeoffButton
+                                  type="button"
+                                  variant="ghost"
                                   disabled={busy}
-                                  onValueChange={(value) =>
-                                    setQty((current) => ({ ...current, [t.code]: Number(value) }))
-                                  }
-                                />
+                                  aria-label={`Remove ${ticketTypeLabel(code)}`}
+                                  onClick={() => removeUnavailable(code)}
+                                >
+                                  Remove
+                                </TakeoffButton>
                               </div>
                             ))}
-                            {!!unavailable.length && (
-                              <section className="checkout-unavailable">
-                                <h3>Unavailable tickets</h3>
-                                {unavailable.map(([code, count]) => (
-                                  <div className="page-heading" key={code}>
-                                    <span>
-                                      {ticketTypeLabel(code)} × {count}
-                                    </span>
-                                    <TakeoffButton
-                                      type="button"
-                                      variant="ghost"
-                                      disabled={busy}
-                                      aria-label={`Remove ${ticketTypeLabel(code)}`}
-                                      onClick={() => removeUnavailable(code)}
-                                    >
-                                      Remove
-                                    </TakeoffButton>
-                                  </div>
-                                ))}
-                              </section>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            <section className="checkout-summary" aria-label="Selected tickets">
-                              {Object.entries(qty)
-                                .filter(([, count]) => count > 0)
-                                .map(([code, count]) => (
-                                  <p key={code}>
-                                    {catalog.types.find((t) => t.code === code)?.label ||
-                                      ticketTypeLabel(code)}{' '}
-                                    × {count}
-                                  </p>
-                                ))}
-                              <TakeoffButton
-                                type="button"
-                                variant="ghost"
-                                disabled={busy}
-                                onClick={() => setCheckoutStep('tickets')}
-                              >
-                                Edit tickets
-                              </TakeoffButton>
-                            </section>
-                            <label>
-                              Buyer’s full name
-                              <TakeoffInput
-                                name="name"
-                                value={buyerName}
-                                onChange={(e) => setBuyerName(e.target.value)}
-                                maxLength={200}
-                                required
-                                autoComplete="name"
-                              />
-                            </label>
-                            <label>
-                              Buyer’s email
-                              <TakeoffInput
-                                type="email"
-                                name="email"
-                                value={buyerEmail}
-                                onChange={(e) => setBuyerEmail(e.target.value)}
-                                maxLength={254}
-                                required
-                                autoComplete="email"
-                              />
-                            </label>
-                            <details
-                              className="checkout-discount"
-                              open={savedSelection?.discountCode ? true : undefined}
-                            >
-                              <summary>Discount code</summary>
-                              <div className="ticket-form">
-                                <label>
-                                  Discount code
-                                  <TakeoffInput
-                                    value={discountCode}
-                                    onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
-                                    maxLength={40}
-                                  />
-                                </label>
-                                <div className="ticket-actions">
-                                  <TakeoffButton
-                                    type="button"
-                                    variant="secondary"
-                                    disabled={busy || !discountCode.trim() || total <= 0}
-                                    onClick={() =>
-                                      void run(async () => {
-                                        const selection = discountSelection;
-                                        const result = await api<{
-                                          code: string;
-                                          percentage: number;
-                                          subtotal: number;
-                                          discountAmount: number;
-                                          total: number;
-                                        }>('/discounts/quote', 'POST', { qty, discountCode });
-                                        setQuote({ ...result, selection });
-                                      })
-                                    }
-                                  >
-                                    Apply code
-                                  </TakeoffButton>
-                                  {discountCode && (
-                                    <TakeoffButton
-                                      type="button"
-                                      variant="ghost"
-                                      onClick={() => {
-                                        setDiscountCode('');
-                                        setQuote(null);
-                                      }}
-                                    >
-                                      Remove code
-                                    </TakeoffButton>
-                                  )}
-                                </div>
-                              </div>
-                            </details>
-                            {appliedDiscount && (
-                              <p className="discount-saving">
-                                {appliedDiscount.code}: {appliedDiscount.percentage}% off eligible
-                                tickets · Saving {money(appliedDiscount.discountAmount)}
-                              </p>
-                            )}
-                            {restartAvailable && error && (
-                              <div className="ticket-error" role="alert">
-                                <p>{error}</p>
-                                {checkoutRestart?.reason === 'completed' && (
-                                  <Link reloadDocument to="/account">
-                                    View purchases
-                                  </Link>
-                                )}
-                              </div>
-                            )}
-                          </>
+                          </section>
                         )}
-                        <div className="checkout-footer">
-                          <p>
-                            {canResumeUnavailable ? 'Total at checkout' : 'Total'}{' '}
-                            {!canResumeUnavailable && (
-                              <strong>{money(appliedDiscount?.total ?? total)}</strong>
-                            )}
-                          </p>
-                          {checkoutStep === 'tickets' ? (
-                            <div className="checkout-navigation">
+                      </>
+                    ) : (
+                      <>
+                        <section className="checkout-summary" aria-label="Selected tickets">
+                          {Object.entries(qty)
+                            .filter(([, count]) => count > 0)
+                            .map(([code, count]) => (
+                              <p key={code}>
+                                {catalog.types.find((t) => t.code === code)?.label ||
+                                  ticketTypeLabel(code)}{' '}
+                                × {count}
+                              </p>
+                            ))}
+                          <TakeoffButton
+                            type="button"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => setCheckoutStep('tickets')}
+                          >
+                            Edit tickets
+                          </TakeoffButton>
+                        </section>
+                        <label>
+                          Buyer’s full name
+                          <TakeoffInput
+                            name="name"
+                            value={buyerName}
+                            onChange={(e) => setBuyerName(e.target.value)}
+                            maxLength={200}
+                            required
+                            autoComplete="name"
+                          />
+                        </label>
+                        <label>
+                          Buyer’s email
+                          <TakeoffInput
+                            type="email"
+                            name="email"
+                            value={buyerEmail}
+                            onChange={(e) => setBuyerEmail(e.target.value)}
+                            maxLength={254}
+                            required
+                            autoComplete="email"
+                          />
+                        </label>
+                        <details
+                          className="checkout-discount"
+                          open={savedSelection?.discountCode ? true : undefined}
+                        >
+                          <summary>Discount code</summary>
+                          <div className="ticket-form">
+                            <label>
+                              Discount code
+                              <TakeoffInput
+                                value={discountCode}
+                                onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
+                                maxLength={40}
+                              />
+                            </label>
+                            <div className="ticket-actions">
                               <TakeoffButton
                                 type="button"
                                 variant="secondary"
-                                onClick={() => {
-                                  setOpen(false);
-                                  onClose?.();
-                                }}
+                                disabled={busy || !discountCode.trim() || total <= 0}
+                                onClick={() =>
+                                  void run(async () => {
+                                    const selection = discountSelection;
+                                    const result = await api<{
+                                      code: string;
+                                      percentage: number;
+                                      subtotal: number;
+                                      discountAmount: number;
+                                      total: number;
+                                    }>('/discounts/quote', 'POST', { qty, discountCode });
+                                    setQuote({ ...result, selection });
+                                  })
+                                }
                               >
-                                Cancel
+                                Apply code
                               </TakeoffButton>
-                              <TakeoffButton
-                                variant="cyan"
-                                type="submit"
-                                disabled={selectionInvalid}
-                              >
-                                Continue
-                              </TakeoffButton>
+                              {discountCode && (
+                                <TakeoffButton
+                                  type="button"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setDiscountCode('');
+                                    setQuote(null);
+                                  }}
+                                >
+                                  Remove code
+                                </TakeoffButton>
+                              )}
                             </div>
-                          ) : (
-                            <TakeoffButton
-                              variant="cyan"
-                              type={restartAvailable ? 'button' : 'submit'}
-                              onClick={restartAvailable ? restartCheckout : undefined}
-                              disabled={selectionInvalid}
-                            >
-                              {busy
-                                ? 'Preparing checkout…'
-                                : restartAvailable
-                                  ? checkoutRestart?.reason === 'completed'
-                                    ? 'Buy again'
-                                    : 'Restart payment'
-                                  : canResumeUnavailable
-                                    ? 'Resume payment'
-                                    : 'Continue to secure payment'}
-                            </TakeoffButton>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </form>
-                )}
-                {view === 'tickets' && !me?.canAccessTickets && !awaitingPayment && (
-                  <section className="empty-state">
-                    <p>No tickets are associated with this account.</p>
-                    {me?.canAccessOrders && <Link to="/account/orders">View your orders</Link>}
-                  </section>
-                )}
-                {view === 'tickets' &&
-                  me?.canAccessTickets &&
-                  (editing && catalog ? (
-                    <AttendeeForm
-                      key={editing.id}
-                      ticket={editing}
-                      catalog={catalog}
-                      onSaved={() => {
-                        route(`/account/tickets/${editing.id}`);
-                        void run(reload);
-                      }}
-                      onCancel={() => route(`/account/tickets/${editing.id}`)}
-                    />
-                  ) : (
-                    <section>
-                      {activeOrder && ['failed', 'expired'].includes(activeOrder.status) && (
-                        <p role="status">
-                          Payment was not completed. <Link to="/">Return to registration</Link> to
-                          try again.
-                        </p>
-                      )}
-                      {!tickets.length && !awaitingPayment && (
-                        <p>No tickets in this account yet.</p>
-                      )}
-                      {selectedId && <Link to="/account/tickets">← Back to tickets</Link>}
-                      {selectedId && !tickets.some((t) => t.id === selectedId) && (
-                        <p>Ticket not found in this account.</p>
-                      )}
-                      <div className={selectedId ? 'ticket-detail-grid' : 'ticket-grid'}>
-                        {tickets
-                          .filter((t) => !selectedId || t.id === selectedId)
-                          .map((t) => (
-                            <TakeoffCard key={t.id} className="ticket-card">
-                              <div className="page-heading">
-                                <h3>{t.label}</h3>
-                                <TakeoffBadge
-                                  variant={
-                                    t.status === 'active'
-                                      ? 'success'
-                                      : t.status === 'revoked'
-                                        ? 'danger'
-                                        : 'warning'
-                                  }
-                                >
-                                  {ticketStatusLabel(t.status)}
-                                </TakeoffBadge>
-                              </div>
-                              <small className="ticket-reference">Ticket {t.id.slice(0, 8)}</small>
-                              <p className="ticket-holder">
-                                {t.attendee?.full_name || 'Attendee details needed'}
-                              </p>
-                              {t.used && <small>Transfers closed after check-in</small>}
-                              {!selectedId && (
-                                <Link
-                                  className="takeoff-button takeoff-button--cyan ticket-view"
-                                  to={`/account/tickets/${t.id}`}
-                                >
-                                  View ticket
-                                </Link>
-                              )}
-                              {selectedId && t.status === 'active' && (
-                                <>
-                                  <div className="ticket-actions">
-                                    <TakeoffButton
-                                      variant={t.attendee ? 'secondary' : 'cyan'}
-                                      size="sm"
-                                      disabled={t.used || busy}
-                                      onClick={() => {
-                                        route(`/account/tickets/${t.id}/edit`);
-                                        setQr(null);
-                                      }}
-                                    >
-                                      Attendee details
-                                    </TakeoffButton>
-                                    <TakeoffButton
-                                      variant={t.attendee ? 'cyan' : 'secondary'}
-                                      size="sm"
-                                      disabled={!t.attendee || busy}
-                                      title={
-                                        !t.attendee
-                                          ? 'Save attendee details to unlock QR'
-                                          : undefined
-                                      }
-                                      onClick={() =>
-                                        void run(async () => {
-                                          const result = await api<{ credential: string }>(
-                                            `/tickets/${t.id}/qr`,
-                                          );
-                                          const QRCode = await import('qrcode');
-                                          const image = await QRCode.toDataURL(result.credential, {
-                                            width: 320,
-                                            margin: 3,
-                                            errorCorrectionLevel: 'M',
-                                          });
-                                          setQr({ id: t.id, image, credential: result.credential });
-                                        })
-                                      }
-                                    >
-                                      Show QR
-                                    </TakeoffButton>
-                                  </div>
-                                  {qr?.id === t.id && (
-                                    <div className="ticket-qr">
-                                      <img
-                                        src={qr.image}
-                                        alt={`Admission QR for ${t.attendee?.full_name}`}
-                                      />
-                                      <details>
-                                        <summary>Manual check-in credential</summary>
-                                        <code>{qr.credential}</code>
-                                      </details>
-                                    </div>
-                                  )}
-                                  {t.transfer && (
-                                    <div>
-                                      <p>
-                                        Transfer pending to {t.transfer.email} until{' '}
-                                        {new Date(t.transfer.expires_at).toLocaleString()}.
-                                      </p>
-                                      <TakeoffButton
-                                        variant="ghost"
-                                        disabled={busy}
-                                        onClick={() =>
-                                          void run(async () => {
-                                            await api(`/transfers/${t.transfer!.id}`, 'DELETE');
-                                            await reload();
-                                          })
-                                        }
-                                      >
-                                        Cancel transfer
-                                      </TakeoffButton>
-                                    </div>
-                                  )}
-                                  {t.transferable && !t.transfer && (
-                                    <TakeoffButton
-                                      className="ticket-transfer-action"
-                                      variant="ghost"
-                                      onClick={() => setTransferring(t.id)}
-                                    >
-                                      Transfer ticket
-                                    </TakeoffButton>
-                                  )}
-                                  <AccessibleModal
-                                    isOpen={transferring === t.id}
-                                    onClose={() => setTransferring(null)}
-                                    title="Transfer ticket"
-                                  >
-                                    {t.transferable && !t.transfer && (
-                                      <form
-                                        className="ticket-transfer ticket-form"
-                                        onSubmit={(e) => {
-                                          e.preventDefault();
-                                          const email = String(
-                                            new FormData(e.currentTarget).get('email') || '',
-                                          );
-                                          void run(async () => {
-                                            await api(`/tickets/${t.id}/transfers`, 'POST', {
-                                              email,
-                                            });
-                                            setTransferring(null);
-                                            await reload();
-                                            setNotice(
-                                              'Transfer invitation queued for email delivery. You keep the ticket until it is accepted.',
-                                            );
-                                          });
-                                        }}
-                                      >
-                                        <label>
-                                          Transfer this ticket to
-                                          <TakeoffInput
-                                            type="email"
-                                            name="email"
-                                            required
-                                            maxLength={254}
-                                            placeholder="recipient@example.com"
-                                          />
-                                        </label>
-                                        <TakeoffButton
-                                          type="submit"
-                                          variant="secondary"
-                                          size="sm"
-                                          disabled={busy}
-                                        >
-                                          Send invitation
-                                        </TakeoffButton>
-                                      </form>
-                                    )}
-                                  </AccessibleModal>
-                                </>
-                              )}
-                            </TakeoffCard>
-                          ))}
-                      </div>
-                    </section>
-                  ))}
-                {view === 'orders' && me?.canAccessOrders && (
-                  <section>
-                    {selectedId && <Link to="/account/orders">← Back to orders</Link>}
-                    {selectedId && !activeOrder && !error && <p>Loading order…</p>}
-                    {selectedId && activeOrder && (
-                      <div className="ticket-card">
-                        <h4>
-                          Order {activeOrder.id.slice(0, 8)} ·{' '}
-                          {paymentStatusLabel(activeOrder.status)}
-                        </h4>
-                        {activeOrder.discount_code && (
-                          <p>
-                            {activeOrder.discount_code} · Saved{' '}
-                            {money(activeOrder.discount_amount || 0)} (
-                            {activeOrder.discount_percentage}%)
+                          </div>
+                        </details>
+                        {appliedDiscount && (
+                          <p className="discount-saving">
+                            {appliedDiscount.code}: {appliedDiscount.percentage}% off eligible
+                            tickets · Saving {money(appliedDiscount.discountAmount)}
                           </p>
                         )}
-                        {activeOrder.items?.map((i) => (
-                          <p key={i.id}>
-                            {i.quantity} × {i.label} · {money(i.unit_amount)} each
-                          </p>
-                        ))}
-                        {activeOrder.tickets?.map((t) => (
-                          <p key={t.id}>
-                            Ticket {t.id.slice(0, 8)}: {ticketStatusLabel(t.status)} ·{' '}
-                            {t.held_by_buyer ? 'In your account' : 'Transferred'}
-                          </p>
-                        ))}
-                      </div>
+                        {restartAvailable && error && (
+                          <div className="ticket-error" role="alert">
+                            <p>{error}</p>
+                            {checkoutRestart?.reason === 'completed' && (
+                              <Link reloadDocument to="/account">
+                                View purchases
+                              </Link>
+                            )}
+                          </div>
+                        )}
+                      </>
                     )}
-                    {!selectedId &&
-                      me?.orders.map((o) => (
-                        <button
-                          className="ticket-order"
-                          key={o.id}
-                          onClick={() => route(`/account/orders/${o.id}`)}
+                    <div className="checkout-footer">
+                      <p>
+                        {canResumeUnavailable ? 'Total at checkout' : 'Total'}{' '}
+                        {!canResumeUnavailable && (
+                          <strong>{money(appliedDiscount?.total ?? total)}</strong>
+                        )}
+                      </p>
+                      {checkoutStep === 'tickets' ? (
+                        <div className="checkout-navigation">
+                          <TakeoffButton
+                            type="button"
+                            variant="secondary"
+                            onClick={() => {
+                              setOpen(false);
+                              onClose?.();
+                            }}
+                          >
+                            Cancel
+                          </TakeoffButton>
+                          <TakeoffButton variant="cyan" type="submit" disabled={selectionInvalid}>
+                            Continue
+                          </TakeoffButton>
+                        </div>
+                      ) : (
+                        <TakeoffButton
+                          variant="cyan"
+                          type={restartAvailable ? 'button' : 'submit'}
+                          onClick={restartAvailable ? restartCheckout : undefined}
+                          disabled={selectionInvalid}
                         >
-                          {new Date(o.created_at).toLocaleDateString()} ·{' '}
-                          <span className="order-status">{paymentStatusLabel(o.status)}</span>
-                          <strong>{money(o.total_amount)}</strong>
-                          <span className="order-reference">{o.id.slice(0, 8)}</span>
-                        </button>
+                          {busy
+                            ? 'Preparing checkout…'
+                            : restartAvailable
+                              ? checkoutRestart?.reason === 'completed'
+                                ? 'Buy again'
+                                : 'Restart payment'
+                              : canResumeUnavailable
+                                ? 'Resume payment'
+                                : 'Continue to secure payment'}
+                        </TakeoffButton>
+                      )}
+                    </div>
+                  </>
+                )}
+              </form>
+            )}
+            {view === 'tickets' && !me?.canAccessTickets && !awaitingPayment && (
+              <section className="empty-state">
+                <p>No tickets are associated with this account.</p>
+                {me?.canAccessOrders && <Link to="/account/orders">View your orders</Link>}
+              </section>
+            )}
+            {view === 'tickets' &&
+              me?.canAccessTickets &&
+              (editing && catalog ? (
+                <AttendeeForm
+                  key={editing.id}
+                  ticket={editing}
+                  catalog={catalog}
+                  onSaved={() => {
+                    route(`/account/tickets/${editing.id}`);
+                    void run(reload);
+                  }}
+                  onCancel={() => route(`/account/tickets/${editing.id}`)}
+                />
+              ) : (
+                <section>
+                  {activeOrder && ['failed', 'expired'].includes(activeOrder.status) && (
+                    <p role="status">
+                      Payment was not completed. <Link to="/">Return to registration</Link> to try
+                      again.
+                    </p>
+                  )}
+                  {!tickets.length && !awaitingPayment && <p>No tickets in this account yet.</p>}
+                  {selectedId && <Link to="/account/tickets">← Back to tickets</Link>}
+                  {selectedId && !tickets.some((t) => t.id === selectedId) && (
+                    <p>Ticket not found in this account.</p>
+                  )}
+                  <div className={selectedId ? 'ticket-detail-grid' : 'ticket-grid'}>
+                    {tickets
+                      .filter((t) => !selectedId || t.id === selectedId)
+                      .map((t) => (
+                        <TakeoffCard key={t.id} className="ticket-card">
+                          <div className="page-heading">
+                            <h3>{t.label}</h3>
+                            <TakeoffBadge
+                              variant={
+                                t.status === 'active'
+                                  ? 'success'
+                                  : t.status === 'revoked'
+                                    ? 'danger'
+                                    : 'warning'
+                              }
+                            >
+                              {ticketStatusLabel(t.status)}
+                            </TakeoffBadge>
+                          </div>
+                          <small className="ticket-reference">Ticket {t.id.slice(0, 8)}</small>
+                          <p className="ticket-holder">
+                            {t.attendee?.full_name || 'Attendee details needed'}
+                          </p>
+                          {t.used && <small>Transfers closed after check-in</small>}
+                          {!selectedId && (
+                            <Link
+                              className="takeoff-button takeoff-button--cyan ticket-view"
+                              to={`/account/tickets/${t.id}`}
+                            >
+                              View ticket
+                            </Link>
+                          )}
+                          {selectedId && t.status === 'active' && (
+                            <>
+                              <div className="ticket-actions">
+                                <TakeoffButton
+                                  variant={t.attendee ? 'secondary' : 'cyan'}
+                                  size="sm"
+                                  disabled={t.used || busy}
+                                  onClick={() => {
+                                    route(`/account/tickets/${t.id}/edit`);
+                                    setQr(null);
+                                  }}
+                                >
+                                  Attendee details
+                                </TakeoffButton>
+                                <TakeoffButton
+                                  variant={t.attendee ? 'cyan' : 'secondary'}
+                                  size="sm"
+                                  disabled={!t.attendee || busy}
+                                  title={
+                                    !t.attendee ? 'Save attendee details to unlock QR' : undefined
+                                  }
+                                  onClick={() =>
+                                    void run(async () => {
+                                      const result = await api<{ credential: string }>(
+                                        `/tickets/${t.id}/qr`,
+                                      );
+                                      const QRCode = await import('qrcode');
+                                      const image = await QRCode.toDataURL(result.credential, {
+                                        width: 320,
+                                        margin: 3,
+                                        errorCorrectionLevel: 'M',
+                                      });
+                                      setQr({ id: t.id, image, credential: result.credential });
+                                    })
+                                  }
+                                >
+                                  Show QR
+                                </TakeoffButton>
+                              </div>
+                              {qr?.id === t.id && (
+                                <div className="ticket-qr">
+                                  <img
+                                    src={qr.image}
+                                    alt={`Admission QR for ${t.attendee?.full_name}`}
+                                  />
+                                  <details>
+                                    <summary>Manual check-in credential</summary>
+                                    <code>{qr.credential}</code>
+                                  </details>
+                                </div>
+                              )}
+                              {t.transfer && (
+                                <div>
+                                  <p>
+                                    Transfer pending to {t.transfer.email} until{' '}
+                                    {new Date(t.transfer.expires_at).toLocaleString()}.
+                                  </p>
+                                  <TakeoffButton
+                                    variant="ghost"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void run(async () => {
+                                        await api(`/transfers/${t.transfer!.id}`, 'DELETE');
+                                        await reload();
+                                      })
+                                    }
+                                  >
+                                    Cancel transfer
+                                  </TakeoffButton>
+                                </div>
+                              )}
+                              {t.transferable && !t.transfer && (
+                                <TakeoffButton
+                                  className="ticket-transfer-action"
+                                  variant="ghost"
+                                  onClick={() => setTransferring(t.id)}
+                                >
+                                  Transfer ticket
+                                </TakeoffButton>
+                              )}
+                              <AccessibleModal
+                                isOpen={transferring === t.id}
+                                onClose={() => setTransferring(null)}
+                                title="Transfer ticket"
+                              >
+                                {t.transferable && !t.transfer && (
+                                  <form
+                                    className="ticket-transfer ticket-form"
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      const email = String(
+                                        new FormData(e.currentTarget).get('email') || '',
+                                      );
+                                      void run(async () => {
+                                        await api(`/tickets/${t.id}/transfers`, 'POST', {
+                                          email,
+                                        });
+                                        setTransferring(null);
+                                        await reload();
+                                        setNotice(
+                                          'Transfer invitation queued for email delivery. You keep the ticket until it is accepted.',
+                                        );
+                                      });
+                                    }}
+                                  >
+                                    <label>
+                                      Transfer this ticket to
+                                      <TakeoffInput
+                                        type="email"
+                                        name="email"
+                                        required
+                                        maxLength={254}
+                                        placeholder="recipient@example.com"
+                                      />
+                                    </label>
+                                    <TakeoffButton
+                                      type="submit"
+                                      variant="secondary"
+                                      size="sm"
+                                      disabled={busy}
+                                    >
+                                      Send invitation
+                                    </TakeoffButton>
+                                  </form>
+                                )}
+                              </AccessibleModal>
+                            </>
+                          )}
+                        </TakeoffCard>
                       ))}
-                    {!me?.orders.length && <p>No purchases yet.</p>}
-                  </section>
+                  </div>
+                </section>
+              ))}
+            {view === 'orders' && me?.canAccessOrders && (
+              <section>
+                {selectedId && <Link to="/account/orders">← Back to orders</Link>}
+                {selectedId && !activeOrder && !error && <p>Loading order…</p>}
+                {selectedId && activeOrder && (
+                  <div className="ticket-card">
+                    <h4>
+                      Order {activeOrder.id.slice(0, 8)} · {paymentStatusLabel(activeOrder.status)}
+                    </h4>
+                    {activeOrder.discount_code && (
+                      <p>
+                        {activeOrder.discount_code} · Saved{' '}
+                        {money(activeOrder.discount_amount || 0)} ({activeOrder.discount_percentage}
+                        %)
+                      </p>
+                    )}
+                    {activeOrder.items?.map((i) => (
+                      <p key={i.id}>
+                        {i.quantity} × {i.label} · {money(i.unit_amount)} each
+                      </p>
+                    ))}
+                    {activeOrder.tickets?.map((t) => (
+                      <p key={t.id}>
+                        Ticket {t.id.slice(0, 8)}: {ticketStatusLabel(t.status)} ·{' '}
+                        {t.held_by_buyer ? 'In your account' : 'Transferred'}
+                      </p>
+                    ))}
+                  </div>
                 )}
-                {view === 'transfer' && transfer && (
-                  <section className="ticket-form">
-                    <p>Accepting replaces the previous holder’s access.</p>
-                    <TakeoffButton
-                      variant="cyan"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          await api(`/transfers/${transfer}/accept`, 'POST', {});
-                          localStorage.removeItem(pendingTransferKey);
-                          setTransfer('');
-                          navigate('tickets');
-                          await reload();
-                          setNotice(
-                            'Ticket accepted. Complete your attendee details to receive your QR code.',
-                          );
-                        })
-                      }
+                {!selectedId &&
+                  me?.orders.map((o) => (
+                    <button
+                      className="ticket-order"
+                      key={o.id}
+                      onClick={() => route(`/account/orders/${o.id}`)}
                     >
-                      Accept ticket
-                    </TakeoffButton>
-                  </section>
-                )}
-              </>
+                      {new Date(o.created_at).toLocaleDateString()} ·{' '}
+                      <span className="order-status">{paymentStatusLabel(o.status)}</span>
+                      <strong>{money(o.total_amount)}</strong>
+                      <span className="order-reference">{o.id.slice(0, 8)}</span>
+                    </button>
+                  ))}
+                {!me?.orders.length && <p>No purchases yet.</p>}
+              </section>
+            )}
+            {view === 'transfer' && transfer && (
+              <section className="ticket-form">
+                <p>Accepting replaces the previous holder’s access.</p>
+                <TakeoffButton
+                  variant="cyan"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await api(`/transfers/${transfer}/accept`, 'POST', {});
+                      localStorage.removeItem(pendingTransferKey);
+                      setTransfer('');
+                      navigate('tickets');
+                      await reload();
+                      setNotice(
+                        'Ticket accepted. Complete your attendee details to receive your QR code.',
+                      );
+                    })
+                  }
+                >
+                  Accept ticket
+                </TakeoffButton>
+              </section>
             )}
           </>
         )}

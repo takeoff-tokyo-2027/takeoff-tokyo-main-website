@@ -1,13 +1,20 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { parseEnv } from 'node:util';
 import { sandboxKey } from './sandbox-key.mjs';
-import { applyLocalSponsorMigration } from './sponsor-migrations.mjs';
+
 import { loopback, databaseSchema, stripeSecret } from '../functions/lib/environment.js';
 const root = resolve(import.meta.dirname, '..');
 const schema = resolve(process.env.SCHEMA_REPO_DIR || resolve(root, '../takeoff-tokyo-supabase'));
+async function applyWebsiteMigrations() {
+  const { applyLocalSponsorMigration } = await import(
+    pathToFileURL(resolve(schema, 'scripts/sponsor-migrations.mjs')).href
+  );
+  applyLocalSponsorMigration(schema);
+}
 const bin = (name) => resolve(root, 'node_modules/.bin', name);
 const file = resolve(root, '.env.local-testing.local');
 const configKeys = [
@@ -23,7 +30,6 @@ const configKeys = [
   'APP_ENV',
   'LOCAL_EMAIL_URL',
   'STAGING_EMAIL_ALLOWLIST',
-  'ADMIN_BOOTSTRAP_EMAILS',
 ];
 function clean() {
   const env = { ...process.env };
@@ -63,7 +69,7 @@ try {
         'takeoff-tokyo-local-testing',
       ]);
       run('supabase', ['migration', 'up', '--workdir', schema]);
-      applyLocalSponsorMigration(schema);
+      await applyWebsiteMigrations();
     } else run('supabase', ['stop', '--workdir', schema]);
   } else if (action === 'prepare') {
     if (!existsSync(resolve(schema, 'supabase/config.toml')))
@@ -140,7 +146,7 @@ try {
     } else if (action === 'serve' || action === 'web') {
       // Keep the local API schema in step with the frontend on every startup.
       run('supabase', ['migration', 'up', '--workdir', schema]);
-      applyLocalSponsorMigration(schema);
+      await applyWebsiteMigrations();
       const folder = resolve(root, '.local-testing');
       mkdirSync(folder, { recursive: true });
       run('vite', ['build', '--mode', 'local-testing', '--outDir', '.local-testing/dist'], {
@@ -156,7 +162,7 @@ try {
       );
       writeFileSync(
         resolve(folder, 'wrangler.toml'),
-        'name = "takeoff-tokyo-local-testing"\nmain = "../workers/site.js"\ncompatibility_date = "2026-11-01"\ncompatibility_flags = ["nodejs_compat"]\n\n[assets]\ndirectory = "./dist"\nbinding = "ASSETS"\nnot_found_handling = "single-page-application"\nrun_worker_first = ["/api", "/api/*"]\n',
+        'name = "takeoff-tokyo-local-testing"\nmain = "../workers/entry.js"\ncompatibility_date = "2026-11-01"\ncompatibility_flags = ["nodejs_compat"]\n\n[assets]\ndirectory = "./dist"\nbinding = "ASSETS"\nnot_found_handling = "single-page-application"\nrun_worker_first = ["/admin", "/admin/*", "/api", "/api/*"]\n',
       );
       console.log('Local website: http://127.0.0.1:8788 · Inbox: http://127.0.0.1:54324');
       const children = [

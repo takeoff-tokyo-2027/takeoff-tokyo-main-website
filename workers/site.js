@@ -4,9 +4,7 @@ import { drainOutbox } from './email-outbox.js';
 function queuesEmail(method, path) {
   return (
     method === 'POST' &&
-    (path === '/api/admin/tickets/resend' ||
-      /^\/api\/admin\/tickets\/[^/]+\/resend$/.test(path) ||
-      /^\/api\/tickets\/[^/]+\/transfers$/.test(path) ||
+    (/^\/api\/tickets\/[^/]+\/transfers$/.test(path) ||
       /^\/api\/transfers\/[^/]+\/accept$/.test(path))
   );
 }
@@ -15,6 +13,11 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
+    if (/^\/admin(?:\/|$)/.test(pathname))
+      return Response.json(
+        { error: 'Endpoint not found' },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } },
+      );
     if (pathname === '/api' || pathname.startsWith('/api/')) {
       const deliverEmail = () => ctx.waitUntil(drainOutbox(env));
       const response = await onRequest({

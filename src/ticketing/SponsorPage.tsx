@@ -1,12 +1,13 @@
+import type { z } from 'zod';
+import type * as contract from '../../contracts/http.js';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { TakeoffBadge, TakeoffButton, TakeoffCard, TakeoffInput } from '@takeoff-tokyo/ui';
 import { api, ApiError, money } from './client';
-import type { Sponsor } from './SponsorInvoices';
 import logo from '@takeoff-tokyo/ui/assets/takeoff_tokyo.svg';
 import '../styles/sponsors.css';
 
-type PublicInvoice = Sponsor & { attempt_status?: string | null };
+type PublicInvoice = z.output<typeof contract.PublicInvoice>;
 
 function awaitingPayment(invoice: PublicInvoice) {
   if (invoice.status !== 'pending' && invoice.status !== 'processing') return false;
@@ -19,7 +20,7 @@ function awaitingPayment(invoice: PublicInvoice) {
   );
 }
 
-function InvoicePaymentStatus({ status }: { status: Sponsor['status'] }) {
+function InvoicePaymentStatus({ status }: { status: PublicInvoice['status'] }) {
   switch (status) {
     case 'paid':
       return (
@@ -95,10 +96,14 @@ export function SponsorPage() {
     setBusy(true);
     setError('');
     try {
-      const result = await api<{ url: string }>(`/sponsors/${slug}/checkout`, 'POST', {
-        name: data.get('name'),
-        email: data.get('email'),
-      });
+      const result = await api<z.output<typeof contract.CheckoutLink>>(
+        `/sponsors/${slug}/checkout`,
+        'POST',
+        {
+          name: String(data.get('name') ?? ''),
+          email: String(data.get('email') ?? ''),
+        } satisfies z.input<typeof contract.SponsorCheckout>,
+      );
       window.location.assign(result.url);
     } catch (e) {
       setError((e as Error).message);

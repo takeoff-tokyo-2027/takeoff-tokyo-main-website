@@ -1,8 +1,6 @@
-import { HttpError, text, email, uuid, origin, rpc, EVENT } from './core.js';
+import { SponsorSlug, SponsorCheckout } from '../../contracts/http.js';
+import { HttpError, uuid, origin, rpc, EVENT } from './core.js';
 import { environment } from './environment.js';
-
-// JPY uses whole yen. USD and EUR use cents.
-const MINIMUM_SPONSOR_AMOUNT = 50;
 
 function checkoutAmountError() {
   return new HttpError(
@@ -12,36 +10,12 @@ function checkoutAmountError() {
 }
 
 export function sponsorSlug(value) {
-  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,79}$/.test(value))
+  if (!SponsorSlug.safeParse(value).success)
     throw new HttpError(
       400,
       'Use a URL slug of 1–80 lowercase letters, numbers, hyphens or underscores',
     );
   return value;
-}
-
-export function sponsorInput(input) {
-  if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || input.amount > 99999999)
-    throw new HttpError(400, 'Enter a positive amount of at most 99,999,999 minor units');
-  const currency = String(input.currency || '').toUpperCase();
-  if (!['JPY', 'USD', 'EUR'].includes(currency)) throw new HttpError(400, 'Choose JPY, USD or EUR');
-  if (input.amount < MINIMUM_SPONSOR_AMOUNT) {
-    const minimum = new Intl.NumberFormat('en', { style: 'currency', currency }).format(
-      currency === 'JPY' ? MINIMUM_SPONSOR_AMOUNT : MINIMUM_SPONSOR_AMOUNT / 100,
-    );
-    throw new HttpError(400, `Enter at least ${minimum} ${currency} for a sponsor invoice`);
-  }
-  if (!Array.isArray(input.perks) || input.perks.length > 30)
-    throw new HttpError(400, 'Enter at most 30 package perks');
-  return {
-    name: text(input.name, 200, true),
-    slug: sponsorSlug(input.slug),
-    amount: input.amount,
-    currency,
-    perks: input.perks.map((v) => text(v, 300, true)),
-    contactEmail: input.contactEmail ? email(input.contactEmail) : null,
-    requestKey: uuid(input.requestKey),
-  };
 }
 
 export async function sponsorCheckout(env, stripe, slug, input) {
@@ -50,11 +24,9 @@ export async function sponsorCheckout(env, stripe, slug, input) {
       p_action: action,
       p_data: data,
     });
-  const payer = {
-    slug: sponsorSlug(slug),
-    name: text(input.name, 200, true),
-    email: email(input.email),
-  };
+  const parsed = SponsorCheckout.safeParse(input);
+  if (!parsed.success) throw new HttpError(400, 'Valid payer name and email required');
+  const payer = { slug: sponsorSlug(slug), ...parsed.data };
   // The transaction snapshots the current price and serializes concurrent checkout requests.
   let attempt = await command('checkout', payer);
   while (attempt.verify_session_id) {

@@ -1,14 +1,13 @@
+import { checkTicketTotal } from '../functions/lib/ticket-pricing.js';
 import test from 'node:test';
+import { createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
   checkoutInput,
   attendeeInput,
   signCredential,
-  verifyCredential,
-  sha256,
   email,
   discountCode,
-  discountInput,
 } from '../functions/lib/core.js';
 import { emailContent } from '../workers/email-outbox.js';
 import { onRequest } from '../functions/api/[[path]].js';
@@ -31,6 +30,10 @@ test('checkout rejects private tickets, manipulated quantities and missing names
     [],
   ])
     assert.throws(() => checkoutInput({ ...base, qty }));
+  for (const discountCode of [undefined, null, ''])
+    assert.deepEqual(checkoutInput({ ...base, discountCode }), base);
+  for (const discountCode of [false, 0, 'ßale'])
+    assert.throws(() => checkoutInput({ ...base, discountCode }));
   assert.throws(() => checkoutInput({ ...base, name: ' ' }));
   assert.throws(() => checkoutInput({ ...base, requestKey: 'client-controlled-nonuuid' }));
 });
@@ -52,18 +55,13 @@ test('questionnaires preserve unanswered vs false and reject float money', () =>
     assert.throws(() => attendeeInput({ name: 'Person', profile }));
   assert.throws(() => email('bad@example.com\nBcc:other@example.com'));
 });
-test('QR credentials are authenticated, opaque, and tamper resistant', async () => {
-  const env = { QR_SIGNING_SECRET: 'test-secret-'.repeat(4) };
-  const id = crypto.randomUUID();
-  const token = await signCredential(env, id);
-  assert.equal(await verifyCredential(env, token), await sha256(id));
-  await assert.rejects(() =>
-    verifyCredential(env, token.slice(0, -1) + (token.endsWith('0') ? '1' : '0')),
+test('public QR uses the credential ID and a SHA-256 signature', async () => {
+  const id = crypto.randomUUID(),
+    key = 'test-secret-'.repeat(4);
+  assert.equal(
+    await signCredential({ QR_SIGNING_SECRET: key }, id),
+    'tt1.' + id + '.' + createHmac('sha256', key).update(id).digest('hex'),
   );
-  await assert.rejects(() =>
-    verifyCredential({ ...env, QR_SIGNING_SECRET: 'different-secret'.repeat(4) }, token),
-  );
-  assert.equal(token.includes('@'), false);
 });
 test('transfer email sends only a recipient acceptance link, not order management access', () => {
   const message = emailContent(
@@ -78,7 +76,7 @@ test('API protects account/ticket operations and rejects cross-origin checkout',
     request: new Request('https://site.example/api/checkins', { method: 'POST', body: '{}' }),
     env: { SITE_URL: 'https://site.example' },
   });
-  assert.equal(anonymous.status, 401);
+  assert.equal(anonymous.status, 404);
   const foreign = await onRequest({
     request: new Request('https://site.example/api/create-checkout', {
       method: 'POST',
@@ -94,7 +92,6 @@ test('API protects account/ticket operations and rejects cross-origin checkout',
     [`/orders/${crypto.randomUUID()}`, 'GET'],
     [`/tickets/${crypto.randomUUID()}/qr`, 'GET'],
     [`/tickets/${crypto.randomUUID()}/attendee`, 'PATCH'],
-    ['/admin/tickets', 'GET'],
   ]) {
     assert.equal(
       (
@@ -213,19 +210,6 @@ test('forged Stripe webhook signatures are rejected without fulfillment', async 
 test('discount inputs normalize codes and enforce specific tickets and percentage bounds', () => {
   assert.equal(discountCode(' launch20 '), 'LAUNCH20');
   assert.equal(
-    discountInput({ code: 'x', maxUses: 1, percentage: 12.5, tickets: ['startup'] }).percentage,
-    12.5,
-  );
-  for (const maxUses of [undefined, null, 0, -1, 1.5, '1', true, 2147483648])
-    assert.throws(
-      () => discountInput({ code: 'X', percentage: 10, tickets: ['startup'], maxUses }),
-      /Maximum uses/,
-    );
-  for (const percentage of [0, -1, 100.01, 1.234, null, 'bad'])
-    assert.throws(() => discountInput({ code: 'X', maxUses: 1, percentage, tickets: ['startup'] }));
-  for (const tickets of [[], ['crew'], ['bad-code'], 'startup'])
-    assert.throws(() => discountInput({ code: 'X', maxUses: 1, percentage: 10, tickets }));
-  assert.equal(
     checkoutInput({
       name: 'Buyer',
       qty: { startup: 1 },
@@ -328,4 +312,9 @@ test('checkout and discount preview reject uncollectible totals before calling S
     assert.match(error.error, /at least ¥50/);
     if (route === 'create-checkout') assert.equal(error.code, 'checkout_restart_required');
   }
+});
+test('zero-total tickets stay available and positive JPY totals meet the minimum', () => {
+  assert.doesNotThrow(() => checkTicketTotal(0));
+  assert.throws(() => checkTicketTotal(49), { status: 409 });
+  assert.doesNotThrow(() => checkTicketTotal(50));
 });

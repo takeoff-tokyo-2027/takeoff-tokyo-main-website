@@ -10,6 +10,7 @@ const tmux = (args) =>
   execFileSync('tmux', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const links = [
   'Website: http://127.0.0.1:8788',
+  'Staff:   http://127.0.0.1:8789',
   'Studio:  http://127.0.0.1:54323',
   'Inbox:   http://127.0.0.1:54324',
 ];
@@ -88,13 +89,15 @@ function runScript(name, args = []) {
 function main() {
   let session = process.env.TAKEOFF_TMUX_SESSION || 'takeoff-tokyo';
   let detach = false;
+  let withStripe = true;
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--detach') detach = true;
+    else if (args[i] === '--without-stripe') withStripe = false;
     else if (args[i] === '--session') session = args[++i] || '';
     else if (args[i] === '--help') {
       console.log(
-        'Usage: npm run local:tmux -- [--detach] [--session NAME]\nStarts local Supabase, prepares local credentials and Stripe, then opens a four-pane tmux session. Running it again reattaches to the existing session.',
+        'Usage: npm run local:tmux -- [--detach] [--session NAME] [--without-stripe]\nStarts local Supabase, the public and staff Workers, ticket email, and optional Stripe forwarding in one tmux session. Running it again reattaches to the existing session.',
       );
       return;
     } else throw Error(`Unknown option: ${args[i]}`);
@@ -107,7 +110,15 @@ function main() {
   const existing =
     spawnSync('tmux', ['has-session', '-t', target], { stdio: 'ignore' }).status === 0;
   if (!existing) {
-    for (const binary of ['docker', 'stripe'])
+    const staff = resolve(process.env.ADMIN_REPO_DIR || resolve(root, '../takeoff-tokyo-admin'));
+    const staffScript = resolve(staff, 'scripts/local-stack.mjs');
+    if (!existsSync(staffScript))
+      throw Error(
+        'Check out takeoff-tokyo-admin alongside the website or set ADMIN_REPO_DIR to its checkout.',
+      );
+    if (['vite', 'wrangler'].some((name) => !existsSync(resolve(staff, 'node_modules/.bin', name))))
+      throw Error('Run bun install --frozen-lockfile in the staff checkout before starting tmux.');
+    for (const binary of withStripe ? ['docker', 'stripe'] : ['docker'])
       if (spawnSync(binary, ['--version'], { stdio: 'ignore' }).status !== 0)
         throw Error(`${binary} is required to run local:tmux.`);
     if (!existsSync(resolve(root, 'node_modules/.bin/supabase')))
@@ -116,7 +127,7 @@ function main() {
     runScript('local-testing.mjs', ['start']);
     runScript('local-testing.mjs', ['prepare']);
     // Write the listener secret before the website reads its runtime bindings.
-    runScript('local-stripe.mjs', ['--configure-only']);
+    if (withStripe) runScript('local-stripe.mjs', ['--configure-only']);
     createSession({
       session,
       cwd: root,
@@ -126,9 +137,17 @@ function main() {
           [process.execPath, resolve(root, 'scripts/local-testing.mjs'), 'web'],
         ],
         [
-          'Stripe webhooks',
-          [process.execPath, resolve(root, 'scripts/local-stripe.mjs'), '--listen-only'],
+          'Staff & API · :8789',
+          [process.execPath, staffScript, resolve(root, '.env.local-testing.local')],
         ],
+        ...(withStripe
+          ? [
+              [
+                'Stripe webhooks',
+                [process.execPath, resolve(root, 'scripts/local-stripe.mjs'), '--listen-only'],
+              ],
+            ]
+          : []),
         [
           'Ticket email worker',
           [process.execPath, resolve(root, 'scripts/local-testing.mjs'), 'email'],

@@ -11,7 +11,7 @@ with matching dummy slugs and reserved example domains for contact details.
 
 ## Stripe scope
 
-The website manages ticket and sponsor Checkout Sessions, catalog pricing, and
-fulfillment. Subscribe only to Checkout Session completion, asynchronous success
-or failure, and expiration. Post-payment financial adjustments belong entirely
-outside this project.
+The website manages ticket and sponsor Checkout Sessions, fulfillment, and the
+private `TicketPricing` entry point used by the staff Worker. Subscribe only to Checkout
+Session completion, asynchronous success or failure, and expiration. Post-payment
+financial adjustments belong entirely outside this project.

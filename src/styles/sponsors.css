@@ -142,27 +142,3 @@
     justify-self: end;
   }
 }
-
-.sponsor-link {
-  overflow-wrap: anywhere;
-}
-
-.ticket-form .sponsor-perks {
-  gap: var(--site-space-2-5);
-}
-
-.sponsor-perks > p {
-  margin: 0;
-  color: var(--takeoff-color-text-dim);
-}
-
-.sponsor-perk-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--site-input-height);
-  gap: var(--site-space-2);
-}
-
-.sponsor-perk-row > button {
-  min-height: var(--site-input-height);
-  padding-inline: 0;
-}

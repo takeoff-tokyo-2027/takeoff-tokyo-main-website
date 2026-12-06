@@ -135,7 +135,9 @@ export function checkoutInput(data) {
     qty: { ...qty },
     name: text(data.name, 200, true),
     requestKey: uuid(data.requestKey),
-    ...(data.discountCode ? { discountCode: discountCode(data.discountCode) } : {}),
+    ...(data.discountCode != null && data.discountCode !== ''
+      ? { discountCode: discountCode(data.discountCode) }
+      : {}),
   };
 }
 export function attendeeInput(data) {
@@ -215,7 +217,7 @@ async function qrKey(env) {
     new TextEncoder().encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['sign', 'verify'],
+    ['sign'],
   );
 }
 export async function signCredential(env, id) {
@@ -228,59 +230,9 @@ export async function signCredential(env, id) {
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')}`;
 }
-export async function verifyCredential(env, value) {
-  if (typeof value !== 'string' || !/^tt1\.[\da-f-]{36}\.[\da-f]{64}$/.test(value))
-    throw new HttpError(400, 'Invalid QR code');
-  const [, id, signature] = value.split('.');
-  uuid(id);
-  const valid = await crypto.subtle.verify(
-    'HMAC',
-    await qrKey(env),
-    Uint8Array.from(signature.match(/../g).map((s) => parseInt(s, 16))),
-    new TextEncoder().encode(id),
-  );
-  if (!valid) throw new HttpError(400, 'Invalid QR signature');
-  return sha256(id);
-}
-
 export function discountCode(value) {
-  const code = text(value, 40, true).toUpperCase();
-  if (!/^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(code))
+  const code = text(value, 40, true);
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(code))
     throw new HttpError(400, 'Use letters, numbers, hyphens or underscores for the discount code');
-  return code;
-}
-export function discountInput(data, { creating = true } = {}) {
-  if (
-    creating &&
-    (!Number.isInteger(data.maxUses) || data.maxUses < 1 || data.maxUses > 2147483647)
-  )
-    throw new HttpError(400, 'Maximum uses must be a positive whole number up to 2147483647');
-  if (!creating && data.maxUses !== undefined)
-    throw new HttpError(400, 'Maximum uses is set when the discount is created');
-  const percentage = Number(data.percentage);
-  if (
-    !/^\d{1,3}(?:\.\d{1,2})?$/.test(String(data.percentage)) ||
-    !(percentage > 0 && percentage <= 100)
-  )
-    throw new HttpError(
-      400,
-      'Percentage must be between 0.01 and 100, with at most two decimal places',
-    );
-  if (
-    !Array.isArray(data.tickets) ||
-    !data.tickets.length ||
-    data.tickets.some(
-      (t) => typeof t !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(t) || t === 'crew',
-    )
-  )
-    throw new HttpError(400, 'Select specific public ticket types');
-  if (data.active !== undefined && typeof data.active !== 'boolean')
-    throw new HttpError(400, 'Active must be true or false');
-  return {
-    code: discountCode(data.code),
-    ...(creating && { maxUses: data.maxUses }),
-    percentage,
-    tickets: [...new Set(data.tickets)],
-    active: data.active ?? true,
-  };
+  return code.toUpperCase();
 }

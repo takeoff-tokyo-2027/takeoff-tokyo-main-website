@@ -1,0 +1,11 @@
+name = "takeoff-tokyo-ticket-pricing-staging"
+main = "pricing-rpc.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+keep_vars = true
+
+[vars]
+APP_ENV = "staging"
+SUPABASE_DB_SCHEMA = "staging"
