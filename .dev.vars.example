@@ -1,15 +1,13 @@
-# Reference for manual Wrangler bindings. For isolated local testing, run npm run local:prepare
-# and npm run dev, which generate and use .local-testing/.dev.vars.
-# Set deployed credentials as Cloudflare runtime secrets.
-SITE_URL=http://localhost:8788
-SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+# Manual local Wrangler bindings. npm run local:prepare and npm run dev
+# generate .local-testing/.dev.vars from the local Supabase stack.
+APP_ENV=local
+SITE_URL=http://127.0.0.1:8788
+SUPABASE_URL=http://127.0.0.1:54321
+SUPABASE_DB_SCHEMA=public
 SUPABASE_SERVICE_ROLE_KEY=
-# Optional admin bootstrap list for this environment only.
-ADMIN_BOOTSTRAP_EMAILS=
-# Allow Products and Prices read/write, Checkout Sessions read/write, and Coupons write.
+LOCAL_EMAIL_URL=http://127.0.0.1:54324
+# Use a sandbox key for local pricing and checkout, and the local listener's signing secret.
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
+# Use the same value on the local staff Worker for check-in.
 QR_SIGNING_SECRET=
-# Website Worker email delivery (separate from Supabase Auth SMTP)
-BREVO_API_KEY=
-BREVO_SENDER_EMAIL=

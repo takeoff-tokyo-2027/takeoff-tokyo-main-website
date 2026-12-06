@@ -77,7 +77,6 @@ export interface OrderSummary {
 }
 export interface Me {
   email: string;
-  staffRole: 'admin' | 'checkin' | null;
   canAccessTickets: boolean;
   canAccessOrders: boolean;
   orders: OrderSummary[];

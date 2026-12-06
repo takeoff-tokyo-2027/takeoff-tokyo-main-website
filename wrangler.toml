@@ -1,5 +1,5 @@
 name = "takeoff-tokyo-main-website"
-main = "workers/site.js"
+main = "workers/entry.js"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 # Runtime variables are managed through Cloudflare Settings, separately from Builds.
@@ -20,7 +20,8 @@ APP_ENV = "production"
 SUPABASE_DB_SCHEMA = "public"
 
 # Workers Builds: main deploys production; only dev creates a Worker Preview.
-# Set SITE_URL and credentials separately in Production and Previews Base secrets.
+# Set production SITE_URL at runtime. The dev Preview origin is configured below.
+# Set credentials separately for Production and Previews Base.
 [previews.vars]
 APP_ENV = "staging"
 SITE_URL = "https://dev-takeoff-tokyo-main-website.ankhasgreens.workers.dev"

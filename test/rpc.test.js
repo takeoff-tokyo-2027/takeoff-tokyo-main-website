@@ -112,24 +112,28 @@ test('aged unlinked checkout requests can restart without affecting linked pendi
   }
 });
 
-test('historical payment states have a consistent public, buyer and staff representation', async (t) => {
+test('public invoices and buyer orders normalize historical payment states', async (t) => {
   const original = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = original;
   });
   const id = crypto.randomUUID();
   const order = { id, status: 'archived' };
-  const registration = { status: 'active', payment_status: 'archived', purchase: order };
   globalThis.fetch = async (url, options) => {
     const path = new URL(url).pathname;
     if (path === '/auth/v1/user')
       return Response.json({ id, email: 'admin@example.test', email_confirmed_at: '2026-11-01' });
-    const { p_action, p_kind } = JSON.parse(options.body);
-    if (p_kind === 'list') return Response.json({ tickets: [registration], hasMore: false });
-    if (p_kind === 'detail') return Response.json(registration);
+    const { p_action } = JSON.parse(options.body);
     if (p_action === 'me') return Response.json({ orders: [order] });
-    if (p_action === 'list') return Response.json({ sponsors: [order] });
-    if (p_action === 'discount:uses') return Response.json([order]);
+    if (p_action === 'public')
+      return Response.json({
+        name: 'Demo Sponsor',
+        slug: 'demo-sponsor',
+        amount: 5000,
+        currency: 'JPY',
+        perks: [],
+        status: order.status,
+      });
     return Response.json(order);
   };
   const get = async (path) => {
@@ -145,12 +149,6 @@ test('historical payment states have a consistent public, buyer and staff repres
     return data;
   };
   assert.equal((await get('/sponsors/demo-sponsor')).status, 'needs_review');
-  assert.equal((await get('/admin/sponsors')).sponsors[0].status, 'needs_review');
   assert.equal((await get('/me')).orders[0].status, 'needs_review');
   assert.equal((await get('/orders/' + id)).status, 'needs_review');
-  assert.equal((await get('/admin/discounts/' + id + '/uses')).uses[0].status, 'needs_review');
-  const list = (await get('/admin/tickets')).tickets[0];
-  assert.equal(list.status, 'active');
-  assert.equal(list.payment_status, 'needs_review');
-  assert.equal((await get('/admin/tickets/' + id)).purchase.status, 'needs_review');
 });

@@ -13,13 +13,12 @@
     "build": "npm run check:styles && tsc && vite build",
     "preview": "vite preview",
     "check:styles": "node scripts/check-styles.mjs",
-    "test": "npm run check:styles && node test/core.test.js && node test/worker.test.js && node test/worker-email.test.js && node test/sign-in.test.js && node test/admin-bootstrap.test.js && node test/ticket-pricing.test.js && node test/email.test.js && node test/rpc.test.js && node test/database.test.js && node test/sponsor.test.js && node test/sponsor-database.test.js",
+    "test": "npm run openapi:check && npm run check:styles && node test/core.test.js && node test/worker.test.js && node test/worker-email.test.js && node test/sign-in.test.js && node test/email.test.js && node test/rpc.test.js && node test/sponsor.test.js && node test/contracts.test.js && node test/catalog-pricing.test.js",
     "dev:functions": "node scripts/local-testing.mjs serve",
     "email:dev": "node scripts/local-testing.mjs email",
     "check:functions": "npm run check:worker",
     "check:worker": "wrangler deploy --dry-run",
     "test:worker": "node test/worker-runtime.test.js",
-    "test:admin-bootstrap": "node test/admin-bootstrap.integration.test.js",
     "email:check": "wrangler deploy --config workers/wrangler.toml --env \"\" --dry-run",
     "test:browser": "playwright test",
     "test:browser:serve": "vite build --mode browser-test --outDir .local-testing/browser-dist && vite preview --mode browser-test --outDir .local-testing/browser-dist --host 127.0.0.1 --port 4173 --strictPort",
@@ -28,7 +27,6 @@
     "build:staging": "npm run check:styles && tsc && node scripts/build-staging.mjs",
     "local:start": "node scripts/local-testing.mjs start",
     "local:stop": "node scripts/local-testing.mjs stop",
-    "local:user": "node scripts/local-user.mjs",
     "staging:prepare": "node scripts/prepare-staging.mjs",
     "build:cloudflare": "npm run check:styles && node scripts/cloudflare-build.mjs",
     "dev:frontend": "vite",
@@ -36,17 +34,18 @@
     "local:stripe": "node scripts/local-stripe.mjs",
     "local:web": "node scripts/local-testing.mjs web",
     "local:tmux": "node scripts/local-tmux.mjs",
-    "db:sponsors:sql": "node scripts/sponsor-migrations.mjs"
+    "openapi:generate": "node scripts/openapi.mjs",
+    "openapi:check": "node scripts/openapi.mjs --check"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.0",
     "@takeoff-tokyo/ui": "0.1.0",
-    "@zxing/browser": "^0.2.1",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.18.5",
-    "stripe": "^23.1.0"
+    "stripe": "^23.1.0",
+    "zod": "4.3.6"
   },
   "devDependencies": {
     "@eslint/js": "^9",
@@ -62,6 +61,7 @@
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.72.2",
     "vite": "^6.0.3",
-    "wrangler": "^4.160.1"
+    "wrangler": "^4.160.1",
+    "@zxing/library": "^0.23.0"
   }
 }

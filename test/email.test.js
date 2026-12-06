@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+
 import { emailContent, drainOutbox } from '../workers/email-outbox.js';
 import { renderEmail } from '../workers/email-template.js';
 const site = 'https://event.example';
@@ -40,16 +40,6 @@ test('email templates escape text and attributes and retain the six-digit OTP pl
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /A &amp; B/);
   assert.match(html, /&amp;b=&quot;x&quot;/);
-  const otp = readFileSync(
-    new URL('../supabase/templates/email-otp.html', import.meta.url),
-    'utf8',
-  );
-  assert.match(otp, /\{\{ \.Token \}\}/);
-  assert.doesNotMatch(otp, /ConfirmationURL|TokenHash/);
-  assert.match(
-    otp,
-    /<img src="\{\{ \.SiteURL \}\}\/images\/takeoff-tokyo-logo\.png" alt="Takeoff Tokyo"/,
-  );
 });
 for (const local of [true, false])
   test(`${local ? 'local inbox' : 'Brevo'} delivery includes HTML and plain text`, async (t) => {

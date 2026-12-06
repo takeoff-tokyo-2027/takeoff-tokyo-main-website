@@ -1,10 +1,6 @@
 export const id = '00000000-0000-4000-8000-000000000011';
 
-export async function setup(
-  page: import('@playwright/test').Page,
-  role: string | null = 'admin',
-  signedIn = true,
-) {
+export async function setup(page: import('@playwright/test').Page, signedIn = true) {
   if (signedIn)
     await page.addInitScript(() => {
       const user = {
@@ -59,7 +55,7 @@ export async function setup(
       p === '/api/me'
         ? {
             email: 'buyer@example.com',
-            staffRole: role,
+
             canAccessTickets: true,
             canAccessOrders: true,
             orders: [],
@@ -73,36 +69,9 @@ export async function setup(
                 currencies: [{ code: 'JPY', decimals: 0 }],
                 sectors: [],
               }
-            : p === '/api/admin/tickets'
-              ? {
-                  tickets: [
-                    {
-                      ...ticket,
-                      code: 'startup',
-                      full_name: 'Test holder',
-                      email: 'buyer@example.com',
-                      payment_status: 'paid',
-                      created_at: new Date().toISOString(),
-                    },
-                  ],
-                  hasMore: false,
-                }
-              : p === `/api/admin/tickets/${id}`
-                ? {
-                    ...ticket,
-                    code: 'startup',
-                    full_name: 'Test holder',
-                    email: 'buyer@example.com',
-                    payment_status: 'paid',
-                    checkins: [],
-                  }
-                : p.endsWith('/qr')
-                  ? { credential: 'test-credential' }
-                  : p === '/api/admin/discounts'
-                    ? { discounts: [] }
-                    : p === '/api/admin/ticket-types'
-                      ? { ticketTypes: [], salesEnabled: false }
-                      : {};
+            : p.endsWith('/qr')
+              ? { credential: 'test-credential' }
+              : {};
     return r.fulfill({ json: data });
   });
 }

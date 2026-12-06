@@ -14,7 +14,7 @@ test('production login pages redirect to the accepted HTTPS origin before render
     'http://www.takeoff-tokyo.com',
     'https://www.takeoff-tokyo.com',
   ]) {
-    const path = '/admin?next=%2Fadmin%2Ftickets';
+    const path = '/account/tickets?next=%2Faccount';
     const response = await worker.fetch(new Request(origin + path), env);
     assert.equal(response.status, 308);
     const destination = response.headers.get('Location');
@@ -34,14 +34,7 @@ test('production login pages redirect to the accepted HTTPS origin before render
 });
 
 test('Worker serves frontend paths through its asset binding', async () => {
-  for (const path of [
-    '/',
-    '/account/tickets',
-    '/admin/discounts',
-    '/assets/app.js',
-    '/apiary',
-    '/account?next=/api',
-  ]) {
+  for (const path of ['/', '/account/tickets', '/assets/app.js', '/apiary', '/account?next=/api']) {
     const request = new Request(`https://site.example${path}`);
     const response = new Response('frontend');
     assert.equal(
@@ -67,7 +60,7 @@ test('Worker keeps API navigation, authentication, and errors out of SPA fallbac
       },
     },
   };
-  for (const path of ['/api', '/api/', '/api/me', '/api/admin/tickets', '/api/unknown']) {
+  for (const path of ['/api', '/api/', '/api/me', '/api/unknown']) {
     const response = await worker.fetch(
       new Request(`https://site.example${path}`, {
         headers: { 'Sec-Fetch-Mode': 'navigate' },
@@ -119,4 +112,36 @@ test('Workers Builds derives the frontend environment from its CI branch', () =>
   assert.throws(() => cloudflareBranch({ WORKERS_CI_BRANCH: 'main', CF_PAGES_BRANCH: 'dev' }));
   assert.throws(() => branchEnvironment(cloudflareBranch({ WORKERS_CI_BRANCH: 'feature' })));
   assert.throws(() => branchEnvironment(cloudflareBranch({})));
+});
+
+test('retired staff pages and APIs return 404 before assets or authentication', async () => {
+  for (const path of [
+    '/admin',
+    '/admin/check-in',
+    '/admin/registrations/id',
+    '/api/admin',
+    '/api/admin/tickets',
+    '/api/checkins/',
+  ]) {
+    for (const headers of [{}, { Authorization: 'Bearer staff' }]) {
+      const res = await worker.fetch(
+        new Request('https://takeoff-tokyo.com' + path, {
+          headers,
+          method: path.startsWith('/api') ? 'POST' : 'GET',
+        }),
+        {},
+      );
+      assert.equal(res.status, 404, path);
+    }
+  }
+});
+test('public OTP rejects staff sign-in before checking eligibility', async () => {
+  const res = await worker.fetch(
+    new Request('https://takeoff-tokyo.com/api/auth/request-code', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'staff@example.test', purpose: 'admin' }),
+    }),
+    {},
+  );
+  assert.equal(res.status, 400);
 });

@@ -9,7 +9,7 @@ export function EmailSignIn({
   transferToken,
 }: {
   client: SupabaseClient;
-  purpose?: 'tickets' | 'orders' | 'transfer' | 'admin';
+  purpose?: 'tickets' | 'orders' | 'transfer';
   transferToken?: string;
 }) {
   const [email, setEmail] = useState('');

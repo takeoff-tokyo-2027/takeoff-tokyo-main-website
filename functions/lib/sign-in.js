@@ -1,11 +1,10 @@
 import { HttpError, email, required, rpc, sha256 } from './core.js';
 import { databaseSchema } from './environment.js';
-import { isBootstrapAdmin } from './admin-bootstrap.js';
 
 export async function requestSignIn(env, input, waitUntil) {
   const address = email(input.email);
   const purpose = input.purpose || 'tickets';
-  if (!['tickets', 'orders', 'transfer', 'admin'].includes(purpose))
+  if (!['tickets', 'orders', 'transfer'].includes(purpose))
     throw new HttpError(400, 'Invalid sign-in request');
   let tokenHash = null;
   if (purpose === 'transfer') {
@@ -24,16 +23,14 @@ export async function requestSignIn(env, input, waitUntil) {
 }
 
 async function deliverCode(env, address, purpose, tokenHash) {
-  const eligible =
-    (purpose === 'admin' && isBootstrapAdmin(env, address)) ||
-    (await rpc(env, 'request_sign_in', {
-      p_email: address,
-      p_purpose: purpose,
-      p_token_hash: tokenHash,
-    }));
+  const eligible = await rpc(env, 'request_sign_in', {
+    p_email: address,
+    p_purpose: purpose,
+    p_token_hash: tokenHash,
+  });
   if (eligible !== true) return;
 
-  // Only request a code after database or bootstrap-list eligibility. Never
+  // Only request a code after database eligibility. Never
   // return privileged credentials or an authenticated session from this route.
   const key = required(env, 'SUPABASE_SERVICE_ROLE_KEY');
   const response = await fetch(`${required(env, 'SUPABASE_URL')}/auth/v1/otp`, {
