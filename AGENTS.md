@@ -1,5 +1,10 @@
 # Project rules
 
+## Local formatting
+
+After the final edit, run `bun run format` from this repository’s root. Run
+`bun run format:check` and `bun run lint` before committing or handing off changes.
+
 ## Test data
 
 Use clearly fictional company names for all test data. Never use actual company,
