@@ -109,6 +109,12 @@ const investors: Company[] = [
     src: '/images/logos/investors/anobaka.svg',
   },
   {
+    name: 'Obsidian Software',
+    fullName: 'Obsidian Software',
+    url: 'https://obsidian.md/',
+    src: '/images/logos/investors/obsidian.png',
+  },
+  {
     name: 'A-N Partners',
     fullName: 'A-N Partners',
     url: 'https://a-n.vc/',
