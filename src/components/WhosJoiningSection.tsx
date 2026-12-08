@@ -145,6 +145,12 @@ const investors: Company[] = [
     src: '/images/logos/investors/artemis.png',
   },
   {
+    name: 'Golden Gate Ventures',
+    fullName: 'Golden Gate Ventures',
+    url: 'https://www.goldengate.vc/',
+    src: '/images/logos/investors/goldengate.png',
+  },
+  {
     name: 'Antler Japan',
     fullName: 'Antler Japan',
     url: 'https://asia.antler.co/japan/',
