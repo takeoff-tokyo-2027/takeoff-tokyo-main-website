@@ -34,6 +34,12 @@ const startups: Company[] = [
     src: '/images/logos/startups/morphra.png',
   },
   {
+    name: 'SuperIntern',
+    fullName: 'SuperIntern',
+    url: 'https://super-intern.com/',
+    src: '/images/logos/startups/superintern.png',
+  },
+  {
     name: 'EveryBaby',
     fullName: 'EveryBaby',
     url: 'https://www.every-baby.com',
