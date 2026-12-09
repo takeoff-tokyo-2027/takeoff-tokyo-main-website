@@ -40,6 +40,12 @@ const startups: Company[] = [
     src: '/images/logos/startups/superintern.png',
   },
   {
+    name: 'NextNinja',
+    fullName: 'NextNinja',
+    url: 'https://nextninja.net/',
+    src: '/images/logos/startups/nextninja.png',
+  },
+  {
     name: 'EveryBaby',
     fullName: 'EveryBaby',
     url: 'https://www.every-baby.com',
