@@ -88,6 +88,12 @@ const startups: Company[] = [
     src: '/images/logos/startups/baseandpower.png',
   },
   {
+    name: 'SolarDuck',
+    fullName: 'SolarDuck',
+    url: 'https://solarduck.tech/',
+    src: '/images/logos/startups/solarduck.png',
+  },
+  {
     name: 'Pioneerwork',
     fullName: 'Pioneerwork',
     url: 'https://www.pioneerwork.co/',
@@ -169,6 +175,18 @@ const investors: Company[] = [
     src: '/images/logos/investors/antler.png',
   },
 
+  {
+    name: 'Niu Ventures',
+    fullName: 'Niu Ventures',
+    url: 'https://www.niu.ventures/',
+    src: '/images/logos/investors/niuventures.png',
+  },
+  {
+    name: 'Metcap Ventures',
+    fullName: 'Metcap Ventures',
+    url: 'https://metacap.ventures/',
+    src: '/images/logos/investors/metcap.png',
+  },
   {
     name: '3P Ventures',
     fullName: '3P Ventures',
