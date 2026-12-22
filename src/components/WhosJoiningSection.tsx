@@ -162,7 +162,7 @@ const investors: Company[] = [
     url: 'https://mint-vc.com/',
     src: '/images/logos/investors/mint.png',
   },
-  
+
   {
     name: 'Artemis Ventures',
     fullName: 'Artemis Ventures',
